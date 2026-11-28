@@ -3168,6 +3168,30 @@ Si no existen resultados:
 // 🔐 Bloquear el acceso público a fotografías antiguas del chat.
 // Debe ejecutarse ANTES de express.static('/uploads').
 app.use('/uploads', async (req, res, next) => {
+
+    let rutaDecodificada;
+
+    try {
+        rutaDecodificada = decodeURIComponent(req.path);
+
+    } catch (_) {
+        return res.status(400).end();
+    }
+
+    const rutaNormalizada = path.posix.normalize(
+        rutaDecodificada.replace(/\\/g, '/')
+    );
+
+    if (
+        rutaNormalizada === '/publicaciones_privadas' ||
+        rutaNormalizada.startsWith('/publicaciones_privadas/')
+    ) {
+        res.setHeader('Cache-Control', 'no-store');
+
+        return res.status(404).json({
+            error: 'Archivo no encontrado'
+        });
+    }
     try {
         const ruta = '/uploads' + req.path;
 
@@ -8373,7 +8397,8 @@ app.get('/api/productos/:id', rateLimitProducto, async (req, res) => {
             `SELECT p.*, u.foto_perfil AS vendedor_foto, u.verificado AS vendedor_verificado
              FROM productos_app p
              LEFT JOIN usuarios u ON p.vendedor_id = u.uid
-             WHERE p.id = $1`,
+             WHERE p.id = $1
+               AND p.estado IS DISTINCT FROM 'privado'`,
             [id]
         );
         
@@ -8482,6 +8507,7 @@ app.get('/api/productos/vendedor/:vendedor_id', rateLimitVendedor, async (req, r
              LEFT JOIN usuarios u ON p.vendedor_id = u.uid
              WHERE p.vendedor_id = $1 
                AND p.estado_moderacion = 'aprobado'
+               AND p.estado IS DISTINCT FROM 'privado'
                AND COALESCE(p.vendido, FALSE) = FALSE`,
             [vendedor_id]
         );
@@ -8490,6 +8516,418 @@ app.get('/api/productos/vendedor/:vendedor_id', rateLimitVendedor, async (req, r
         res.status(500).json({ error: error.message });
     }
 });
+
+// ============================================================
+// PUBLICACIONES PRIVADAS DESDE EL DETECTOR
+// ============================================================
+
+function verificarTokenPublicaciones(req, res, next) {
+
+    const crypto = require('crypto');
+
+    const esperado = process.env.DETECTOR_PUBLICACIONES_TOKEN || '';
+
+    const recibido = (req.headers.authorization || '')
+        .match(/^Bearer ([a-f0-9]{64})$/);
+
+    if (!/^[a-f0-9]{64}$/.test(esperado)) {
+        return res.status(503).json({
+            error: 'Servicio no configurado'
+        });
+    }
+
+    if (
+        !recibido ||
+        !crypto.timingSafeEqual(
+            Buffer.from(recibido[1], 'hex'),
+            Buffer.from(esperado, 'hex')
+        )
+    ) {
+        return res.status(401).json({
+            error: 'Acceso no autorizado'
+        });
+    }
+
+    next();
+}
+
+const carpetaPublicacionesPrivadas = path.join(
+    __dirname,
+    'uploads',
+    'publicaciones_privadas'
+);
+
+const uploadPublicacionesPrivadas = multer({
+
+    storage: multer.diskStorage({
+
+        destination: (req, file, cb) => {
+            try {
+                fs.mkdirSync(
+                    carpetaPublicacionesPrivadas,
+                    { recursive: true }
+                );
+
+                cb(null, carpetaPublicacionesPrivadas);
+
+            } catch (error) {
+                cb(error);
+            }
+        },
+
+        filename: (req, file, cb) => {
+            const crypto = require('crypto');
+
+            cb(
+                null,
+                crypto.randomUUID() + '.tmp'
+            );
+        }
+
+    }),
+
+    limits: {
+        fileSize: 10 * 1024 * 1024,
+        files: 5,
+        fields: 10,
+        fieldSize: 10000,
+        parts: 15
+    }
+
+});
+
+app.post(
+    '/api/detector/publicaciones/crear',
+
+    verificarTokenPublicaciones,
+
+    uploadPublicacionesPrivadas.fields([
+        {
+            name: 'imagenes_reales[]',
+            maxCount: 5
+        }
+    ]),
+
+    validarTextoProducto,
+
+    optimizarImagenes(1920, 85),
+
+    async (req, res) => {
+
+        res.setHeader('Cache-Control', 'no-store');
+
+        const archivos =
+            req.files?.['imagenes_reales[]'] || [];
+
+        const archivosGenerados = [];
+
+        let guardado = false;
+
+        try {
+
+            const vendedorId =
+                process.env.DETECTOR_PUBLICACIONES_UID;
+
+            if (
+                !vendedorId ||
+                !esUsuarioExentoModeracion(vendedorId)
+            ) {
+                return res.status(503).json({
+                    error: 'Vendedor no autorizado'
+                });
+            }
+
+            const nombre =
+                String(req.body.nombre || '').trim();
+
+            const descripcion =
+                String(req.body.descripcion || '').trim();
+
+            const precioTexto =
+                String(req.body.precio || '').trim();
+
+            const precio = Number(precioTexto);
+
+            const categoria =
+                String(req.body.categoria || '').trim();
+
+            const subcategoria =
+                String(req.body.subcategoria || '').trim();
+
+            const direccion =
+                String(req.body.direccion || '').trim();
+
+            const provincia =
+                String(req.body.provincia || '').trim();
+
+            const canton =
+                String(req.body.canton || '').trim();
+
+            if (
+                !nombre ||
+                nombre.length > 150 ||
+                descripcion.length > 5000 ||
+                !precioTexto ||
+                !/^\d+(\.\d{1,2})?$/.test(precioTexto) ||
+                !Number.isFinite(precio) ||
+                precio < 0 ||
+                precio > 99999999.99 ||
+                !categoria ||
+                categoria.length > 100 ||
+                subcategoria.length > 100 ||
+                direccion.length > 500 ||
+                provincia.length > 100 ||
+                canton.length > 100 ||
+                archivos.length < 1 ||
+                archivos.length > 5
+            ) {
+                return res.status(400).json({
+                    error: 'Datos de publicación inválidos'
+                });
+            }
+
+            const usuario = await pool.query(
+                `SELECT nombre, pais
+                 FROM usuarios
+                 WHERE uid = $1
+                 LIMIT 1`,
+                [vendedorId]
+            );
+
+            if (usuario.rowCount !== 1) {
+                return res.status(404).json({
+                    error: 'Vendedor no encontrado'
+                });
+            }
+
+            const urls = archivos.map(
+                archivo =>
+                    '/uploads/publicaciones_privadas/' +
+                    archivo.filename
+            );
+
+            const imagenPrincipal = urls[0];
+
+            const nombreMiniatura =
+                require('crypto').randomUUID() +
+                '_thumb.webp';
+
+            const rutaMiniatura = path.join(
+                carpetaPublicacionesPrivadas,
+                nombreMiniatura
+            );
+
+            archivosGenerados.push(rutaMiniatura);
+
+            await sharp(archivos[0].path)
+                .resize(300, 300, {
+                    fit: 'cover'
+                })
+                .webp({
+                    quality: 70
+                })
+                .toFile(rutaMiniatura);
+
+            const imagenMiniatura =
+                '/uploads/publicaciones_privadas/' +
+                nombreMiniatura;
+
+            const resultado = await pool.query(`
+                INSERT INTO productos_app (
+                    nombre,
+                    descripcion,
+                    precio,
+                    categoria,
+                    subcategoria,
+                    vendedor_id,
+                    vendedor_nombre,
+                    direccion,
+                    provincia,
+                    canton,
+                    pais,
+                    imagen_url,
+                    imagen_destacada,
+                    imagenes_reales,
+                    imagen_miniatura,
+                    estado,
+                    estado_moderacion,
+                    estado_ia_destacada,
+                    destacada_publicada,
+                    vendido,
+                    fecha_expiracion
+                )
+                VALUES (
+                    $1, $2, $3, $4, $5,
+                    $6, $7, $8, $9, $10,
+                    $11, $12, $13, $14, $15,
+                    'privado',
+                    'aprobado',
+                    'aprobado',
+                    FALSE,
+                    FALSE,
+                    NULL
+                )
+                RETURNING id, nombre, estado,
+                          estado_moderacion
+            `, [
+                nombre,
+                descripcion,
+                precio,
+                categoria,
+                subcategoria,
+                vendedorId,
+                usuario.rows[0].nombre,
+                direccion,
+                provincia,
+                canton,
+                usuario.rows[0].pais || 'CR',
+                imagenPrincipal,
+                '',
+                JSON.stringify(urls.slice(1)),
+                imagenMiniatura
+            ]);
+
+            guardado = true;
+
+            console.log(
+                '>>> [PUBLICACION PRIVADA] Creada:',
+                resultado.rows[0].id
+            );
+
+            console.log(
+                '>>> [PUBLICACION PRIVADA] Moderación omitida'
+            );
+
+            return res.status(201).json({
+                ok: true,
+                producto: resultado.rows[0]
+            });
+
+        } catch (error) {
+
+            console.error(
+                '>>> [PUBLICACION PRIVADA] Error:',
+                error.message
+            );
+
+            return res.status(500).json({
+                error: 'No se pudo crear la publicación'
+            });
+
+        } finally {
+
+            if (!guardado) {
+
+                const rutas = [
+                    ...archivos.map(f => f.path),
+                    ...archivosGenerados
+                ];
+
+                for (const ruta of rutas) {
+                    try {
+                        if (ruta && fs.existsSync(ruta)) {
+                            fs.unlinkSync(ruta);
+                        }
+                    } catch (_) {}
+                }
+            }
+        }
+    }
+);
+
+app.get(
+    '/api/detector/publicaciones/imagen/:archivo',
+
+    verificarTokenPublicaciones,
+
+    (req, res) => {
+
+        const archivo = req.params.archivo;
+
+        if (
+            !/^[a-f0-9-]{36}(?:_thumb)?\.webp$/.test(archivo)
+        ) {
+            return res.status(404).end();
+        }
+
+        res.setHeader('Cache-Control', 'no-store');
+
+        res.setHeader(
+            'X-Content-Type-Options',
+            'nosniff'
+        );
+
+        res.type('image/webp');
+
+        res.sendFile(
+            archivo,
+            {
+                root: carpetaPublicacionesPrivadas,
+                dotfiles: 'deny'
+            },
+            error => {
+                if (error && !res.headersSent) {
+                    res.status(404).end();
+                }
+            }
+        );
+    }
+);
+
+app.get(
+    '/api/detector/publicaciones',
+
+    verificarTokenPublicaciones,
+
+    async (req, res) => {
+
+        res.setHeader('Cache-Control', 'no-store');
+
+        try {
+
+            const vendedorId =
+                process.env.DETECTOR_PUBLICACIONES_UID;
+
+            if (
+                !vendedorId ||
+                !esUsuarioExentoModeracion(vendedorId)
+            ) {
+                return res.status(403).json({
+                    error: 'Vendedor no autorizado'
+                });
+            }
+
+            const resultado = await pool.query(`
+                SELECT *
+                FROM productos_app
+                WHERE vendedor_id = $1
+                  AND estado = 'privado'
+                ORDER BY fecha_creacion DESC, id DESC
+            `, [vendedorId]);
+
+            console.log(
+                '>>> [PUBLICACIONES PRIVADAS] Encontradas:',
+                resultado.rowCount
+            );
+
+            return res.json({
+                ok: true,
+                productos: resultado.rows
+            });
+
+        } catch (error) {
+
+            console.error(
+                '>>> [PUBLICACIONES PRIVADAS] Error:',
+                error.message
+            );
+
+            return res.status(500).json({
+                error: 'No se pudieron consultar las publicaciones'
+            });
+        }
+    }
+);
 
 app.post('/api/productos', verificarTokenFirebase, rateLimitProductosCrear, bloquearSiSuspendido, upload.fields([
   { name: 'imagen_destacada', maxCount: 1 },
