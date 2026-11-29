@@ -263,6 +263,70 @@ class _PantallaVerificacionEncuentroState
     }
   }
 
+  static const String _uidRevisorGoogle =
+      'EZMe6wgaX2W0D7sGUxHowHz5wDA2';
+
+  bool get _esRevisorGoogle =>
+      FirebaseAuth.instance.currentUser?.uid == _uidRevisorGoogle;
+
+  bool _generandoSelfieDemo = false;
+
+  Future<void> _usarSelfieDemostracion() async {
+    if (!_esRevisorGoogle || _generandoSelfieDemo) return;
+
+    setState(() => _generandoSelfieDemo = true);
+
+    try {
+      final user = FirebaseAuth.instance.currentUser;
+      if (user == null) return;
+
+      final idToken = await user.getIdToken();
+
+      final r = await http.post(
+        Uri.parse('$_baseUrl/api/encuentro/verificar-facial-demo'),
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer $idToken',
+        },
+        body: jsonEncode({
+          'encuentro_id': widget.encuentroId,
+        }),
+      ).timeout(const Duration(seconds: 20));
+
+      if (!mounted) return;
+
+      if (r.statusCode != 200) {
+        throw Exception('Demostración no autorizada o no disponible');
+      }
+
+      final data = jsonDecode(r.body);
+
+      if (data['estado_cruzado'] != 'listo_para_verificar') {
+        throw Exception('No se pudo completar la demostración');
+      }
+
+      debugPrint('>>> 🛡️ Selfie de demostración procesada');
+
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(
+          builder: (_) => PantallaVerificarIdentidadOtro(
+            encuentroId: widget.encuentroId,
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Error en demostración: $e')),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _generandoSelfieDemo = false);
+      }
+    }
+  }
+
   Future<void> _verificarFacial() async {
     setState(() {
       _mensajeEstado = 'Iniciando reconocimiento facial...';
@@ -801,7 +865,7 @@ class _PantallaVerificacionEncuentroState
         ),
         const SizedBox(height: 40),
         ElevatedButton.icon(
-          onPressed: _verificarFacial,
+          onPressed: _generandoSelfieDemo ? null : _verificarFacial,
           icon: const Icon(Icons.face),
           label: const Text('Iniciar reconocimiento facial'),
           style: ElevatedButton.styleFrom(
@@ -810,6 +874,34 @@ class _PantallaVerificacionEncuentroState
             padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 16),
           ),
         ),
+
+        if (_esRevisorGoogle) ...[
+          const SizedBox(height: 16),
+
+          OutlinedButton.icon(
+            onPressed: _generandoSelfieDemo
+                ? null
+                : _usarSelfieDemostracion,
+            icon: const Icon(Icons.face_retouching_natural),
+            label: Text(
+              _generandoSelfieDemo
+                  ? 'Procesando demostración...'
+                  : 'Usar selfie de demostración',
+            ),
+          ),
+
+          const SizedBox(height: 8),
+
+          const Text(
+            'Modo de demostración para revisión de Google Play. '
+            'No requiere capturar tu rostro.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 12,
+              color: Colors.grey,
+            ),
+          ),
+        ],
       ],
     );
   }

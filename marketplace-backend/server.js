@@ -6600,6 +6600,16 @@ REGLA DE COINCIDENCIA (OBLIGATORIA):
 - Pequeñas diferencias de detalle (color exacto, ángulo) NO son motivo de rechazo.
 - Si rechazas por falta de coincidencia, en "motivo" explica brevemente qué se ve en la imagen y qué dice el título o la descripción.
 
+REGLA DE CATEGORÍA (OBLIGATORIA):
+- La CATEGORÍA seleccionada debe corresponder al producto identificado mediante la imagen, el nombre y la descripción.
+- Rechaza (aprobado: false) si la categoría seleccionada es claramente incorrecta.
+- No apruebes un producto únicamente porque su nombre y descripción coinciden con la imagen si su categoría es incorrecta.
+- Acepta categorías razonablemente compatibles cuando el producto pueda pertenecer a más de una categoría.
+- No rechaces por diferencias menores de clasificación.
+- Si rechazas por categoría incorrecta, explica en "motivo" por qué la categoría seleccionada no corresponde al producto y sugiere un tipo de categoría apropiado.
+- Nunca modifiques automáticamente la categoría seleccionada.
+- Las reglas de productos prohibidos tienen prioridad sobre cualquier categoría.
+
 DATOS:
 Nombre: ${nombre}
 Descripción: ${descripcion}
@@ -14652,6 +14662,23 @@ app.post('/api/soporte/enviar', verificarTokenFirebase, async (req, res) => {
 // 🛡️ ESCUDO DE SEGURIDAD
 // ============================================================
 
+// ============================================================
+// 🔐 CUENTAS AUTORIZADAS PARA DEMOSTRACIÓN GOOGLE PLAY
+// ============================================================
+
+const UID_GOOGLE_DEMO = 'EZMe6wgaX2W0D7sGUxHowHz5wDA2';
+const UID_CONTRAPARTE_GOOGLE_DEMO = 'oJyBfNlBeeeQ4BzfUvGuAuAUQJ43';
+
+function esParejaDemoGoogle(uid1, uid2) {
+    return (
+        uid1 === UID_GOOGLE_DEMO &&
+        uid2 === UID_CONTRAPARTE_GOOGLE_DEMO
+    ) || (
+        uid2 === UID_GOOGLE_DEMO &&
+        uid1 === UID_CONTRAPARTE_GOOGLE_DEMO
+    );
+}
+
 // ACTIVAR ESCUDO (mutuo y permanente)
 app.post('/api/escudo/activar', verificarTokenFirebase, async (req, res) => {
     try {
@@ -14677,9 +14704,7 @@ app.post('/api/escudo/activar', verificarTokenFirebase, async (req, res) => {
              });
         }
 
-        // 🔥 EXCEPCIÓN PARA EL REVISOR DE GOOGLE PLAY
-        const UID_REVISOR = 'EZMe6wgaX2W0D7sGUxHowHz5wDA2';
-        const esRevisor = usuario_id === UID_REVISOR;
+        // 🔐 La excepción se valida después de cargar la conversación.
 
         // 🔥 Obtener los dos usuarios de la conversación
         const convResult = await pool.query(
@@ -14701,7 +14726,10 @@ app.post('/api/escudo/activar', verificarTokenFirebase, async (req, res) => {
         for (const uid of usuarios) {
             const soyYo = uid === usuario_id;
             // 🔥 Solo si activa el revisor, el otro queda aceptado automáticamente
-            const aceptaAuto = soyYo || esRevisor;
+            const aceptaAuto = soyYo || (
+            req.usuarioAutenticado === UID_GOOGLE_DEMO &&
+            esParejaDemoGoogle(conv.usuario1_id, conv.usuario2_id)
+        );
             const r = await pool.query(
                 `INSERT INTO escudos_conversacion 
                  (conversacion_id, usuario_id, activo, video_visto, 
@@ -15186,7 +15214,11 @@ app.post('/api/encuentro/proponer', verificarTokenFirebase, bloquearSiSuspendido
 
         // 🔥 EXCEPCIÓN REVISOR: si propone el revisor, se auto-acepta
         const UID_REVISOR = 'EZMe6wgaX2W0D7sGUxHowHz5wDA2';
-        if (usuario_propone_id === UID_REVISOR) {
+        if (
+            req.usuarioAutenticado === UID_REVISOR &&
+            usuario_propone_id === UID_REVISOR &&
+            esParejaDemoGoogle(usuario_propone_id, usuario_recibe_id)
+        ) {
             await pool.query(
                 `UPDATE propuestas_encuentro 
                  SET estado = 'aceptada', fecha_actualizacion = NOW()
@@ -15922,6 +15954,14 @@ app.post('/api/conversaciones/:id/cerrar-trato', verificarTokenFirebase, async (
                 [id]
             );
             const cR = convR.rows[0];
+
+            if (
+                !cR ||
+                !esParejaDemoGoogle(cR.usuario1_id, cR.usuario2_id)
+            ) {
+                console.log('>>> 🚫 Simulación de trato no autorizada');
+            } else {
+
             const otroId = cR.usuario1_id === UID_REVISOR ? cR.usuario2_id : cR.usuario1_id;
 
             const yaExisteOtro = await pool.query(
@@ -15937,6 +15977,7 @@ app.post('/api/conversaciones/:id/cerrar-trato', verificarTokenFirebase, async (
                 );
                 usuarios.push(otroId);
                 console.log(`>>> 🛡️ Revisor confirmó → se insertó confirmación del otro (${otroId})`);
+            }
             }
         }
 
@@ -17301,7 +17342,10 @@ app.post('/api/encuentro/verificar-facial', verificarTokenFirebase, async (req, 
                 // 🔥 EXCEPCIÓN REVISOR: si el que se toma la selfie es el revisor,
                 //    asumir que el otro "ya se la tomó" (simulado).
                 const UID_REVISOR_SELFIE = 'EZMe6wgaX2W0D7sGUxHowHz5wDA2';
-                const esRevisorSelfie = usuario_id === UID_REVISOR_SELFIE;
+                const esRevisorSelfie =
+                    req.usuarioAutenticado === UID_REVISOR_SELFIE &&
+                    usuario_id === UID_REVISOR_SELFIE &&
+                    esParejaDemoGoogle(usuario_id, otroId);
                 const otroSelfieExiste = otroSelfie.rows.length > 0 || esRevisorSelfie;
 
                 if (!otroSelfieExiste) {
@@ -17376,7 +17420,11 @@ app.post('/api/encuentro/verificar-facial', verificarTokenFirebase, async (req, 
                     //    y aprobó la selfie del revisor. La verificación del revisor
                     //    hacia el otro queda pendiente (la hace él manualmente).
                     const UID_REVISOR = 'EZMe6wgaX2W0D7sGUxHowHz5wDA2';
-                    if (usuario_id === UID_REVISOR) {
+                    if (
+                        req.usuarioAutenticado === UID_REVISOR &&
+                        usuario_id === UID_REVISOR &&
+                        esParejaDemoGoogle(usuario_id, otroId)
+                    ) {
                         // Confirmar SOLO la verificación de B hacia el revisor
                         await pool.query(
                             `UPDATE verificaciones_cruzadas
@@ -17711,7 +17759,10 @@ app.post('/api/encuentro/:id/verificar-ubicacion', verificarTokenFirebase, async
         const RADIO_PERMITIDO = 150; // metros
         // 🔥 EXCEPCIÓN REVISOR: siempre cuenta como "en lugar" aunque esté lejos
         const UID_REVISOR = 'EZMe6wgaX2W0D7sGUxHowHz5wDA2';
-        const esRevisor = usuario_id === UID_REVISOR;
+        const esRevisor =
+            req.usuarioAutenticado === UID_REVISOR &&
+            esParejaDemoGoogle(enc.usuario1_id, enc.usuario2_id);
+
         const enLugar = esRevisor ? true : distanciaMetros <= RADIO_PERMITIDO;
 
         // Guardar tracking en cualquier caso
@@ -17957,7 +18008,11 @@ app.get('/api/encuentro/:id/selfie/:usuarioId', verificarTokenFirebase, async (r
         // 🔥 EXCEPCIÓN REVISOR: si el que verifica es el revisor,
         // devolver la foto de perfil del otro en lugar de su selfie.
         const UID_REVISOR = 'EZMe6wgaX2W0D7sGUxHowHz5wDA2';
-        if (req.usuarioAutenticado === UID_REVISOR) {
+        if (
+            req.usuarioAutenticado === UID_REVISOR &&
+            usuarioId === UID_CONTRAPARTE_GOOGLE_DEMO &&
+            esParejaDemoGoogle(e.usuario1_id, e.usuario2_id)
+        ) {
             const perfil = await pool.query(
                 'SELECT foto_perfil FROM usuarios WHERE uid = $1',
                 [usuarioId]
@@ -17998,7 +18053,13 @@ app.post('/api/encuentro/:id/confirmar-identidad', verificarTokenFirebase, async
         // 🔥 EXCEPCIÓN REVISOR: si el otro usuario es el revisor,
         //    la confirmación de identidad se hace automáticamente.
         const UID_REVISOR = 'EZMe6wgaX2W0D7sGUxHowHz5wDA2';
-        if (otroId === UID_REVISOR) {
+        if (
+            otroId === UID_REVISOR &&
+            esParejaDemoGoogle(
+                req.usuarioAutenticado,
+                otroId
+            )
+        ) {
             await pool.query(
                 `UPDATE verificaciones_cruzadas
                  SET confirmado = TRUE, rechazado = FALSE, fecha = NOW()
@@ -18834,7 +18895,9 @@ app.get('/api/suscripciones/estado/:usuario_id', verificarTokenFirebase, async (
         );
 
         // 🔥 Usuarios privilegiados: sin anuncios permanentemente.
-        const exentoAnuncios = esUsuarioExentoModeracion(req.usuarioAutenticado);
+        const exentoAnuncios =
+    esUsuarioExentoModeracion(req.usuarioAutenticado) ||
+    req.usuarioAutenticado === 'EZMe6wgaX2W0D7sGUxHowHz5wDA2';
 
         const premium = exentoAnuncios || r.rows.length > 0;
 
