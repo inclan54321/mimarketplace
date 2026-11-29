@@ -166,11 +166,13 @@ class _AlertasScreenState extends State<AlertasScreen> {
           print('>>> 🔍 [VERIF $eid] body: ${rVerif.body}');
           print('>>> 🔍 [VERIF $eid] encuentro_caducado: ${data['encuentro_caducado']} | estado: ${data['estado_encuentro']}');
           bool yoAsist = false, otroAsist = false, ambosAsist = false;
+          bool puedeConfirmar = false;
           if (rAsist.statusCode == 200) {
             final a = jsonDecode(rAsist.body) as Map<String, dynamic>;
             yoAsist = a['yo_confirmado'] == true;
             otroAsist = a['otro_confirmado'] == true;
             ambosAsist = a['ambos_confirmaron'] == true;
+            puedeConfirmar = a['puede_confirmar'] == true;
           }
 
           _estadosVerificacion[eid] = {
@@ -183,6 +185,7 @@ class _AlertasScreenState extends State<AlertasScreen> {
             'yo_asist': yoAsist,
             'otro_asist': otroAsist,
             'ambos_asist': ambosAsist,
+            'puede_confirmar': puedeConfirmar,
             'encuentro_caducado': data['encuentro_caducado'] == true,
             'estado_encuentro': data['estado_encuentro'],
           };
@@ -270,7 +273,9 @@ class _AlertasScreenState extends State<AlertasScreen> {
     }
 
     return ElevatedButton.icon(
-      onPressed: () => _confirmarAsistencia(encuentroId),
+      onPressed: estado?['puede_confirmar'] == true
+          ? () => _confirmarAsistencia(encuentroId)
+          : null,
       icon: const Icon(Icons.check_circle_outline, size: 16),
       label: Text(AppLocalizations.of(context)!.confirmarEncuentro),
       style: ElevatedButton.styleFrom(

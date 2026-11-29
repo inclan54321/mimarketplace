@@ -841,8 +841,11 @@ class _EscudoSeguridadWidgetState extends State<EscudoSeguridadWidget>
                   // 🔥 EFECTO SEGÚN EL EMOJI ACTUAL (solo si el Escudo está activo)
                   if (widget.isActive && _indiceEmojiSegunEstado != 3)
                     Transform.translate(
-                      offset: const Offset(0, 3), // 🔥 baja el aura 1mm
-                      child: _buildEfectoAura(colorCarita),
+                      offset: const Offset(16, 1),
+                      child: Transform.scale(
+                        scale: 0.85,
+                        child: _buildEfectoAura(colorCarita),
+                      ),
                     ),
 
                   // 🔥 BOTÓN DE INFORMACIÓN CON ARO LUMINOSO

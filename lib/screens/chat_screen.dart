@@ -7227,7 +7227,9 @@ final estaOcupada = horariosOcupados.contains(keyHora);
                         Text.rich(
                           TextSpan(
                             children: [
-                              TextSpan(text: widget.otroUsuario),
+                              TextSpan(
+  text: widget.otroUsuario.characters.take(9).toString(),
+),
                               if (_otroUsuarioVerificado)
                                 WidgetSpan(
                                   alignment: PlaceholderAlignment.middle,
@@ -7692,6 +7694,18 @@ else
                         Expanded(
                           child: GestureDetector(
                             onTap: () async {
+                              if (!_otroUsuarioConfirmoCerrarTrato) {
+                                setState(() {
+                                  _mostrarBotonesCerrarTrato = false;
+                                  _cerrarTratoForzado = false;
+                                  _yoAbriCerrarTrato = false;
+                                  _quiereCerrarTrato = false;
+                                });
+
+                                _guardarEstadoBloqueo();
+                                return;
+                              }
+
                               setState(() {
                                 _mostrarBotonesCerrarTrato = false;
                                 _cerrarTratoForzado = false;

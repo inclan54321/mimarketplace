@@ -17269,6 +17269,11 @@ app.get('/api/encuentro/:id/asistencia', verificarTokenFirebase, async (req, res
             otro_confirmado: otro?.confirmado === true,
             ambos_confirmaron: yo?.confirmado === true && otro?.confirmado === true,
             minutos_restantes: minutosRestantes,
+            segundos_restantes: segundosRestantes,
+            puede_confirmar:
+                Number.isFinite(segundosRestantes) &&
+                segundosRestantes >= 0 &&
+                segundosRestantes <= 3600,
         });
     } catch (err) {
         console.error('Error al consultar asistencia:', err);
