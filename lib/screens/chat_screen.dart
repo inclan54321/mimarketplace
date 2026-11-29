@@ -631,8 +631,8 @@ _iaActiva = activoBackend && (yoAcepte || activadoPor == user.uid || esRevisor);
         // Si se restaura, aparece unos segundos y luego se apaga.
         _mostrarBotonesCerrarTrato = false;
 
-        // 🔥 Ya tenemos el estado: el input se muestra/oculta al instante
-        _estadoCargado = true;
+        // 🔥 Esperar la confirmación del servidor antes de habilitar el input.
+        _estadoCargado = false;
       });
     } catch (e) {
       print('Error al restaurar estado de bloqueo: $e');
@@ -1323,7 +1323,7 @@ void dispose() {
 
       // 🔥 SI NO HAY CAMBIOS, no hace falta consultar nada más.
       // 🔥 Esto ahorra 5 requests cada 3 segundos cuando el chat está quieto.
-      if (!hayCambios && _estadoCargado && !forzar) {
+      if (!hayCambios && _estadoCargado && !forzar && !esPrimeraCarga) {
         // 🔥 Si el input está bloqueado por "propuesta pendiente" (el dato puede venir
         // de la caché local y estar viejo), revalidarlo contra el servidor.
         if (_propuestaEncuentroPendiente) {
@@ -1459,6 +1459,13 @@ void dispose() {
       if (mounted && !_estadoCargado) {
         setState(() => _estadoCargado = true);
       }
+
+      print('>>> 🔒 [ESTADO CHAT] '
+          'yoConfirme=$_usuarioConfirmoCerrarTrato | '
+          'otroConfirme=$_otroUsuarioConfirmoCerrarTrato | '
+          'esperando=$_esperandoConfirmacionCerrarTrato | '
+          'bloqueado=$_chatBloqueado');
+
       _guardarEstadoBloqueo();
 
     } else {
