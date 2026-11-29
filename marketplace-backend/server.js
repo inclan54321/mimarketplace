@@ -5414,8 +5414,8 @@ async function crearAdvertencia(uid, motivo) {
     }
 }
 
-async function aplicarTardanza(uid, minutos) {
-    const r = await pool.query(`
+async function aplicarTardanza(uid, minutos, cliente = pool) {
+    const r = await cliente.query(`
         INSERT INTO contabilidad_asistencia
             (usuario_id, total_encuentros, llegadas_tarde, ausencias, minutos_tarde_acumulados, ultima_actualizacion)
         VALUES ($1, 1, 1, 0, $2, NOW())
@@ -5427,12 +5427,19 @@ async function aplicarTardanza(uid, minutos) {
         RETURNING llegadas_tarde`, [uid, minutos]);
 
     if (r.rows[0].llegadas_tarde >= 3) {
-        await pool.query(
+        await cliente.query(
             'UPDATE contabilidad_asistencia SET llegadas_tarde = llegadas_tarde - 3 WHERE usuario_id = $1',
             [uid]
         );
+
+        if (cliente !== pool) {
+            return true;
+        }
+
         await crearAdvertencia(uid, '3 llegadas tardías a encuentros');
     }
+
+    return false;
 }
 
 async function aplicarAusencia(uid) {
@@ -6265,105 +6272,9 @@ cron.schedule('* * * * *', async () => {
 });
 console.log('>>> ⏰ CRON de llamada de verificación activado (cada 1 minuto)');
 
-// ============================================================
-// 🔥 CRON DE DETECCIÓN DE LLEGADA TARDÍA (cada 1 minuto)
-// Regla: si faltan 5 min o menos para el encuentro y el usuario NO se verificó, es tardanza.
-// ============================================================
-cron.schedule('* * * * *', async () => {
-    try {
-        const enVentana = await pool.query(`
-            SELECT e.id AS encuentro_id, e.usuario1_id, e.usuario2_id, e.fecha_encuentro
-            FROM encuentros_agendados e
-            WHERE e.estado = 'agendado'
-              AND e.fecha_encuentro BETWEEN (NOW() AT TIME ZONE 'America/Costa_Rica')
-                                        AND (NOW() AT TIME ZONE 'America/Costa_Rica') + INTERVAL '5 minutes'
-        `);
 
-        for (const enc of enVentana.rows) {
-            const usuarios = [enc.usuario1_id, enc.usuario2_id];
 
-            for (const uid of usuarios) {
-                // ¿Ya se verificó facialmente?
-                const v = await pool.query(
-                    `SELECT id FROM verificaciones_faciales
-                     WHERE encuentro_id = $1 AND usuario_id = $2 AND aprobado = TRUE
-                     LIMIT 1`,
-                    [enc.encuentro_id, uid]
-                );
-                if (v.rows.length > 0) continue; // ya se verificó → no es tardanza
 
-                // Registrar evento (ON CONFLICT para no duplicar)
-                const minutosAntes = Math.round(
-                    (new Date(enc.fecha_encuentro) - new Date()) / 60000
-                );
-                const insert = await pool.query(
-                    `INSERT INTO eventos_tardanza (encuentro_id, usuario_id, minutos_antes)
-                     VALUES ($1, $2, $3)
-                     ON CONFLICT (encuentro_id, usuario_id) DO NOTHING
-                     RETURNING id`,
-                    [enc.encuentro_id, uid, minutosAntes]
-                );
-                if (insert.rows.length > 0) {
-                    console.log(`>>> ⏰ Tardanza detectada: usuario ${uid} en encuentro ${enc.encuentro_id} (faltaban ${minutosAntes} min y no se verificó)`);
-                }
-            }
-        }
-    } catch (error) {
-        console.error('Error en cron de detección de tardanza:', error);
-    }
-});
-console.log('>>> ⏰ CRON de detección de llegada tardía activado (cada 1 minuto)');
-
-// ============================================================
-// 🔥 CRON DE DETECCIÓN DE LLEGADA TARDÍA (cada 1 minuto)
-// Regla: si faltan 5 min o menos para el encuentro y el usuario NO se verificó, es tardanza.
-// ============================================================
-cron.schedule('* * * * *', async () => {
-    try {
-        // Encuentros que están a 5 min o menos de empezar (y no han pasado 15 min todavía,
-        // porque a los 15 min ya es ausencia, no tardanza)
-        const enVentana = await pool.query(`
-            SELECT e.id AS encuentro_id, e.usuario1_id, e.usuario2_id, e.fecha_encuentro
-            FROM encuentros_agendados e
-            WHERE e.estado = 'agendado'
-              AND e.fecha_encuentro BETWEEN (NOW() AT TIME ZONE 'America/Costa_Rica')
-                                        AND (NOW() AT TIME ZONE 'America/Costa_Rica') + INTERVAL '5 minutes'
-        `);
-
-        for (const enc of enVentana.rows) {
-            const usuarios = [enc.usuario1_id, enc.usuario2_id];
-
-            for (const uid of usuarios) {
-                // ¿Ya se verificó facialmente?
-                const v = await pool.query(
-                    `SELECT id FROM verificaciones_faciales
-                     WHERE encuentro_id = $1 AND usuario_id = $2 AND aprobado = TRUE
-                     LIMIT 1`,
-                    [enc.encuentro_id, uid]
-                );
-                if (v.rows.length > 0) continue; // ya se verificó → no es tardanza
-
-                // Registrar evento (ON CONFLICT para no duplicar)
-                const minutosAntes = Math.round(
-                    (new Date(enc.fecha_encuentro) - new Date()) / 60000
-                );
-                const insert = await pool.query(
-                    `INSERT INTO eventos_tardanza (encuentro_id, usuario_id, minutos_antes)
-                     VALUES ($1, $2, $3)
-                     ON CONFLICT (encuentro_id, usuario_id) DO NOTHING
-                     RETURNING id`,
-                    [enc.encuentro_id, uid, minutosAntes]
-                );
-                if (insert.rows.length > 0) {
-                    console.log(`>>> ⏰ Tardanza detectada: usuario ${uid} en encuentro ${enc.encuentro_id} (faltaban ${minutosAntes} min y no se verificó)`);
-                }
-            }
-        }
-    } catch (error) {
-        console.error('Error en cron de detección de tardanza:', error);
-    }
-});
-console.log('>>> ⏰ CRON de detección de llegada tardía activado (cada 1 minuto)');
 
 // ============================================================
 // 🔥 CRON: CONTABILIZAR TARDANZAS (cada minuto, 15 min después del encuentro)
@@ -17479,31 +17390,161 @@ app.post('/api/encuentro/verificar-facial', verificarTokenFirebase, async (req, 
             [encuentro_id, usuario_id, aprobado === true, confianza || 0, fotoSelfieUrl]
         );
 
-        // 🔥 Registrar tardanza si la selfie se tomó con menos de 5 min de anticipación
+        // 🔥 Registrar y contabilizar tardanza inmediatamente
         if (aprobado === true) {
+            const cliente = await pool.connect();
+            let tardanzaRegistrada = false;
+            let generarAdvertencia = false;
+
             try {
-                const tiempoSelfie = await pool.query(
-                    `SELECT EXTRACT(EPOCH FROM (fecha_encuentro - (NOW() AT TIME ZONE 'America/Costa_Rica'))) / 60 AS minutos
-                     FROM encuentros_agendados WHERE id = $1`,
+                await cliente.query('BEGIN');
+
+                const tiempoSelfie = await cliente.query(
+                    `SELECT
+                        estado,
+                        EXTRACT(EPOCH FROM (
+                            fecha_encuentro -
+                            (NOW() AT TIME ZONE 'America/Costa_Rica')
+                        )) / 60 AS minutos
+                     FROM encuentros_agendados
+                     WHERE id = $1
+                     FOR UPDATE`,
                     [encuentro_id]
                 );
-                const minutosAntesSelfie = parseFloat(tiempoSelfie.rows[0]?.minutos ?? '999');
-                if (minutosAntesSelfie < 5) {
-                    const nuevaTardanza = await pool.query(
-                        `INSERT INTO eventos_tardanza (encuentro_id, usuario_id, minutos_antes, contabilizado)
-                         VALUES ($1, $2, $3, TRUE)
-                         ON CONFLICT (encuentro_id, usuario_id) DO NOTHING
-                         RETURNING id`,
-                        [encuentro_id, usuario_id, Math.round(minutosAntesSelfie)]
+
+                const encuentro = tiempoSelfie.rows[0];
+                const minutosAntesSelfie = Number(
+                    encuentro?.minutos ?? NaN
+                );
+
+                if (
+                    encuentro &&
+                    ['agendado', 'tarde'].includes(encuentro.estado) &&
+                    Number.isFinite(minutosAntesSelfie) &&
+                    minutosAntesSelfie < 5 &&
+                    minutosAntesSelfie >= -15
+                ) {
+                    const puntual = await cliente.query(
+                        `SELECT id
+                         FROM verificaciones_faciales
+                         WHERE encuentro_id = $1
+                           AND usuario_id = $2
+                           AND aprobado = TRUE
+                           AND id <> $3
+                         LIMIT 1`,
+                        [
+                            encuentro_id,
+                            usuario_id,
+                            result.rows[0].id
+                        ]
                     );
-                    // Solo se cuenta si el registro es nuevo (evita contar dos veces)
-                    if (nuevaTardanza.rows.length > 0) {
-                        await aplicarTardanza(usuario_id, 0);
+
+                    if (puntual.rows.length === 0) {
+                        const nuevaTardanza = await cliente.query(
+                            `INSERT INTO eventos_tardanza
+                                (encuentro_id, usuario_id,
+                                 minutos_antes, contabilizado)
+                             VALUES ($1, $2, $3, FALSE)
+                             ON CONFLICT (encuentro_id, usuario_id)
+                             DO UPDATE SET minutos_antes =
+                                 EXCLUDED.minutos_antes
+                             WHERE eventos_tardanza.contabilizado = FALSE
+                             RETURNING id`,
+                            [
+                                encuentro_id,
+                                usuario_id,
+                                Math.round(minutosAntesSelfie)
+                            ]
+                        );
+
+                        if (nuevaTardanza.rows.length > 0) {
+                            const minutosTarde = Math.max(
+                                0,
+                                Math.round(-minutosAntesSelfie)
+                            );
+
+                            generarAdvertencia = await aplicarTardanza(
+                                usuario_id,
+                                minutosTarde,
+                                cliente
+                            );
+
+                            await cliente.query(
+                                `UPDATE eventos_tardanza
+                                 SET contabilizado = TRUE
+                                 WHERE id = $1`,
+                                [nuevaTardanza.rows[0].id]
+                            );
+
+                            await cliente.query(
+                                `INSERT INTO alertas
+                                    (usuario_id, producto_id,
+                                     encuentro_id, mensaje, tipo, fecha)
+                                 VALUES ($1, 0, $2, $3, 'tardanza', NOW())`,
+                                [
+                                    usuario_id,
+                                    encuentro_id,
+                                    '⏰ Se registró una llegada tardía. Debés verificar tu identidad al menos 5 minutos antes de la hora programada del encuentro.'
+                                ]
+                            );
+
+                            tardanzaRegistrada = true;
+                        }
                     }
-                    console.log(`>>> ⏰ Tardanza registrada por selfie tardía: usuario ${usuario_id}, encuentro ${encuentro_id} (${Math.round(minutosAntesSelfie)} min antes)`);
                 }
+
+                await cliente.query('COMMIT');
+
             } catch (e) {
-                console.error('>>> ❌ Error registrando tardanza en selfie:', e.message);
+                await cliente.query('ROLLBACK');
+                console.error(
+                    '>>> ❌ [TARDANZA] Error contabilizando:',
+                    e.message
+                );
+            } finally {
+                cliente.release();
+            }
+
+            if (tardanzaRegistrada) {
+                console.log(
+                    `>>> ⏰ [TARDANZA] Contabilizada correctamente: usuario ${usuario_id}, encuentro ${encuentro_id}`
+                );
+
+                try {
+                    if (generarAdvertencia) {
+                        await crearAdvertencia(
+                            usuario_id,
+                            '3 llegadas tardías a encuentros'
+                        );
+                    }
+
+                    const tokenRes = await pool.query(
+                        'SELECT fcm_token FROM usuarios WHERE uid = $1',
+                        [usuario_id]
+                    );
+
+                    const token = tokenRes.rows[0]?.fcm_token;
+
+                    if (token) {
+                        await admin.messaging().send({
+                            token,
+                            notification: {
+                                title: 'Llegada tardía registrada',
+                                body: 'Se contabilizó una tardanza en tu encuentro.'
+                            },
+                            data: {
+                                tipo: 'tardanza',
+                                encuentro_id: String(encuentro_id)
+                            }
+                        });
+                    }
+
+                } catch (e) {
+                    console.error(
+                        '>>> ❌ [TARDANZA] Error en advertencia o notificación:',
+                        e.message
+                    );
+                }
             }
         }
 
