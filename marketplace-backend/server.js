@@ -6103,7 +6103,7 @@ cron.schedule('* * * * *', async () => {
                 FROM encuentros_agendados e
                 JOIN conversaciones_app c
                     ON c.id = e.conversacion_id
-                WHERE e.estado IN ('agendado', 'tarde')
+                WHERE e.estado IN ('agendado', 'tarde', 'completado')
                   AND e.fecha_encuentro <=
                       (NOW() AT TIME ZONE 'America/Costa_Rica')
                       - INTERVAL '15 minutes'
