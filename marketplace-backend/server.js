@@ -6092,6 +6092,119 @@ cron.schedule('* * * * *', async () => {
 console.log('>>> ⏰ CRON de recordatorios de encuentro activado (cada 1 minuto)');
 
 // ============================================================
+// 🔥 CRON: DESBLOQUEO AUTOMÁTICO POR COMPARACIÓN PENDIENTE
+// ============================================================
+cron.schedule('* * * * *', async () => {
+    try {
+        const desbloqueados = await pool.query(`
+            WITH candidatos AS (
+                SELECT e.id, e.conversacion_id,
+                       e.usuario1_id, e.usuario2_id
+                FROM encuentros_agendados e
+                JOIN conversaciones_app c
+                    ON c.id = e.conversacion_id
+                WHERE e.estado IN ('agendado', 'tarde')
+                  AND e.fecha_encuentro <=
+                      (NOW() AT TIME ZONE 'America/Costa_Rica')
+                      - INTERVAL '15 minutes'
+                  AND c.chat_bloqueado = TRUE
+                  AND c.cerrado_por_escudo IS NOT TRUE
+                  AND c.cerrado_por_no_presentado IS NOT TRUE
+
+                  AND EXISTS (
+                      SELECT 1 FROM verificaciones_faciales v
+                      WHERE v.encuentro_id = e.id
+                        AND v.usuario_id = e.usuario1_id
+                        AND v.aprobado = TRUE
+                  )
+
+                  AND EXISTS (
+                      SELECT 1 FROM verificaciones_faciales v
+                      WHERE v.encuentro_id = e.id
+                        AND v.usuario_id = e.usuario2_id
+                        AND v.aprobado = TRUE
+                  )
+
+                  AND EXISTS (
+                      SELECT 1 FROM verificaciones_cruzadas v
+                      WHERE v.encuentro_id = e.id
+                        AND v.confirmado = TRUE
+                  )
+
+                  AND NOT EXISTS (
+                      SELECT 1 FROM verificaciones_cruzadas v
+                      WHERE v.encuentro_id = e.id
+                        AND v.rechazado = TRUE
+                  )
+
+                  AND NOT EXISTS (
+                      SELECT 1 FROM encuentros_agendados posterior
+                      WHERE posterior.conversacion_id = e.conversacion_id
+                        AND posterior.id > e.id
+                  )
+            ),
+            liberados AS (
+                UPDATE conversaciones_app c
+                SET chat_bloqueado = FALSE
+                FROM candidatos e
+                WHERE c.id = e.conversacion_id
+                  AND c.chat_bloqueado = TRUE
+                  AND c.cerrado_por_escudo IS NOT TRUE
+                  AND c.cerrado_por_no_presentado IS NOT TRUE
+                RETURNING e.id, e.conversacion_id,
+                          e.usuario1_id, e.usuario2_id
+            ),
+            escudos AS (
+                UPDATE escudos_conversacion s
+                SET activo = FALSE
+                FROM liberados l
+                WHERE s.conversacion_id = l.conversacion_id
+            ),
+            llamadas AS (
+                UPDATE llamadas_verificacion_pendientes p
+                SET cancelada = TRUE
+                FROM liberados l
+                WHERE p.encuentro_id = l.id
+                  AND p.enviada = FALSE
+            ),
+            avisos AS (
+                INSERT INTO alertas (
+                    usuario_id, producto_id, encuentro_id,
+                    mensaje, tipo, fecha
+                )
+                SELECT participantes.uid, 0, l.id,
+                       'Ambos realizaron la verificación facial. El plazo de comparación terminó y el chat fue desbloqueado.',
+                       'chat_desbloqueado', NOW()
+                FROM liberados l
+                CROSS JOIN LATERAL (
+                    VALUES (l.usuario1_id), (l.usuario2_id)
+                ) AS participantes(uid)
+            )
+            SELECT * FROM liberados
+        `);
+
+        for (const enc of desbloqueados.rows) {
+            console.log(
+                `>>> 🔓 [DESBLOQUEO AUTOMÁTICO] Encuentro ${enc.id}, conversación ${enc.conversacion_id}`
+            );
+
+            global.broadcast(enc.conversacion_id, {
+                tipo: 'estado_cambio',
+                estado: 'chat_desbloqueado'
+            });
+        }
+
+    } catch (error) {
+        console.error(
+            '>>> ❌ Error en CRON de desbloqueo automático:',
+            error.message
+        );
+    }
+});
+
+console.log('>>> ⏰ CRON de desbloqueo automático activado');
+
+// ============================================================
 // 🔥 CRON DE LLAMADA DE VERIFICACIÓN (5 min antes del encuentro)
 // ============================================================
 cron.schedule('* * * * *', async () => {
