@@ -5800,7 +5800,7 @@ cron.schedule('* * * * *', async () => {
              WHERE e.estado = 'agendado'
                AND e.recordatorio_1h_enviado = FALSE
                AND e.fecha_encuentro BETWEEN (NOW() AT TIME ZONE 'America/Costa_Rica') + INTERVAL '55 minutes'
-                                          AND (NOW() AT TIME ZONE 'America/Costa_Rica') + INTERVAL '61 minutes'`
+                                          AND (NOW() AT TIME ZONE 'America/Costa_Rica') + INTERVAL '60 minutes'`
         );
 
         for (const enc of enUnaHora.rows) {
@@ -5869,6 +5869,29 @@ cron.schedule('* * * * *', async () => {
             const titulo = 'Encuentro en 10 minutos';
             const cuerpo = `Estás a 10 minutos.\n${enc.lugar_nombre}\n\nAndá al lugar y hacé el reconocimiento facial.`;
 
+            const generado = await pool.query(
+                `WITH encuentro AS (
+                    UPDATE encuentros_agendados
+                    SET recordatorio_10m_enviado = TRUE
+                    WHERE id = $2
+                      AND estado = 'agendado'
+                      AND recordatorio_10m_enviado = FALSE
+                    RETURNING id
+                )
+                INSERT INTO alertas
+                    (usuario_id, producto_id, encuentro_id, mensaje, tipo, fecha)
+                SELECT participantes.usuario_id, 0, encuentro.id,
+                       $3, 'recordatorio_10m', NOW()
+                FROM encuentro
+                CROSS JOIN (VALUES ($1::varchar), ($4::varchar))
+                    AS participantes(usuario_id)`,
+                [enc.usuario1_id, enc.id, `${titulo}\n${cuerpo}`, enc.usuario2_id]
+            );
+
+            if (generado.rowCount === 0) continue;
+
+            console.log(`>>> 🔒 [ASISTENCIA] Confirmaciones bloqueadas para encuentro ${enc.id}`);
+
             if (enc.token1) {
                 try {
                     const { getMessaging } = require('firebase-admin/messaging');
@@ -5892,22 +5915,7 @@ cron.schedule('* * * * *', async () => {
                 } catch (e) { console.error('>>> ❌ Error push 10m:', e.message); }
             }
 
-            // 🔥 INSERTAR ALERTA EN LA APP (tipo 'recordatorio_10m' para distinguir de 1h)
-            try {
-                await pool.query(
-                    `INSERT INTO alertas (usuario_id, producto_id, encuentro_id, mensaje, tipo, fecha) 
-                     VALUES ($1, 0, $2, $3, 'recordatorio_10m', NOW()),
-                            ($4, 0, $2, $3, 'recordatorio_10m', NOW())`,
-                    [enc.usuario1_id, enc.id, `${titulo}\n${cuerpo}`, enc.usuario2_id]
-                );
-                console.log(`>>> 📥 Alerta 10m insertada para usuarios ${enc.usuario1_id} y ${enc.usuario2_id}`);
-            } catch (e) { console.error('>>> ❌ Error INSERT alerta 10m:', e.message); }
 
-            // 🔥 MARCAR COMO ENVIADO
-            await pool.query(
-                `UPDATE encuentros_agendados SET recordatorio_10m_enviado = TRUE WHERE id = $1`,
-                [enc.id]
-            );
 
             console.log(`>>> 🚨 Recordatorio 10m procesado para encuentro ${enc.id}`);
         }
@@ -17026,7 +17034,7 @@ app.post('/api/encuentro/:id/confirmar-asistencia', verificarTokenFirebase, asyn
         // 🔒 Bloquear el encuentro mientras se verifica y confirma
         const enc = await cliente.query(
             `SELECT usuario1_id, usuario2_id, lugar_nombre,
-                    fecha_encuentro, estado
+                    fecha_encuentro, estado, recordatorio_10m_enviado
              FROM encuentros_agendados
              WHERE id = $1
              FOR UPDATE`,
@@ -17055,8 +17063,8 @@ app.post('/api/encuentro/:id/confirmar-asistencia', verificarTokenFirebase, asyn
             });
         }
 
-        // 🔒 No confirmar asistencia a encuentros cancelados o finalizados
-        if (e.estado !== 'agendado') {
+        // 🔒 Bloquear asistencia cuando comienza la verificación de identidad
+        if (e.estado !== 'agendado' || e.recordatorio_10m_enviado === true) {
             console.warn('>>> 🚫 [ASISTENCIA] Encuentro no activo:', {
                 encuentroId: id,
                 estado: e.estado
@@ -17235,7 +17243,7 @@ app.get('/api/encuentro/:id/asistencia', verificarTokenFirebase, async (req, res
         const usuarioId = req.usuarioAutenticado;
 
         const enc = await pool.query(
-            'SELECT usuario1_id, usuario2_id, fecha_encuentro FROM encuentros_agendados WHERE id = $1',
+            'SELECT usuario1_id, usuario2_id, fecha_encuentro, estado, recordatorio_10m_enviado FROM encuentros_agendados WHERE id = $1',
             [id]
         );
         if (enc.rows.length === 0) return res.status(404).json({ error: 'Encuentro no encontrado' });
@@ -17261,7 +17269,7 @@ app.get('/api/encuentro/:id/asistencia', verificarTokenFirebase, async (req, res
              FROM encuentros_agendados WHERE id = $1`,
             [id]
         );
-        const segundosRestantes = parseFloat(mrRes.rows[0]?.segundos || '0');
+        const segundosRestantes = parseFloat(mrRes.rows[0]?.segundos ?? 'NaN');
         const minutosRestantes = Math.round(segundosRestantes / 60);
 
         res.json({
@@ -17271,6 +17279,9 @@ app.get('/api/encuentro/:id/asistencia', verificarTokenFirebase, async (req, res
             minutos_restantes: minutosRestantes,
             segundos_restantes: segundosRestantes,
             puede_confirmar:
+                e.estado === 'agendado' &&
+                e.recordatorio_10m_enviado !== true &&
+                yo?.confirmado !== true &&
                 Number.isFinite(segundosRestantes) &&
                 segundosRestantes >= 0 &&
                 segundosRestantes <= 3600,
