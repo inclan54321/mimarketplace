@@ -847,7 +847,8 @@ class _EscudoSeguridadWidgetState extends State<EscudoSeguridadWidget>
 
                   // 🔥 BOTÓN DE INFORMACIÓN CON ARO LUMINOSO
                   Positioned(
-                    top: 21,
+                    top: 30,
+                    right: 12,
                     child: GestureDetector(
                     onTap: widget.onInfoTap,
                     child: AnimatedContainer(

@@ -7128,9 +7128,12 @@ final estaOcupada = horariosOcupados.contains(keyHora);
             padding: EdgeInsets.fromLTRB(12, top + 8, 12, 26),
             child: SizedBox(
               height: 78, // 🔥 altura fija de la fila: todos se centran en el mismo eje
-              child: Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
                 // ⬅️ Atrás
                 _botonCircularApp(
                   onTap: () => Navigator.pop(context),
@@ -7221,41 +7224,55 @@ final estaOcupada = horariosOcupados.contains(keyHora);
                       crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Row(
-                          children: [
-                            Flexible(
-                              child: Text(
-                                widget.otroUsuario,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 22,
-                                  fontWeight: FontWeight.w800,
-                                  shadows: [
-                                    Shadow(
-                                      color: Colors.black26,
-                                      blurRadius: 4,
+                        Text.rich(
+                          TextSpan(
+                            children: [
+                              TextSpan(text: widget.otroUsuario),
+                              if (_otroUsuarioVerificado)
+                                WidgetSpan(
+                                  alignment: PlaceholderAlignment.middle,
+                                  child: Padding(
+                                    padding: const EdgeInsets.only(left: 5),
+                                    child: Container(
+                                      padding: const EdgeInsets.all(3),
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        color: const Color(0xFF1DA1F2),
+                                        border: Border.all(
+                                          color: Colors.white,
+                                          width: 1.5,
+                                        ),
+                                      ),
+                                      child: const Icon(
+                                        Icons.verified,
+                                        color: Colors.white,
+                                        size: 15,
+                                      ),
                                     ),
-                                  ],
+                                  ),
                                 ),
-                              ),
-                            ),
-                            if (_otroUsuarioVerificado) ...[
-                              const SizedBox(width: 6),
-                              const Icon(
-                                Icons.verified,
-                                color: Color(0xFF1DA1F2),
-                                size: 22,
+                            ],
+                          ),
+                          softWrap: true,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 22,
+                            fontWeight: FontWeight.w800,
+                            shadows: [
+                              Shadow(
+                                color: Colors.black26,
+                                blurRadius: 4,
                               ),
                             ],
-                          ],
+                          ),
                         ),
                         Row(
                           children: [
                             Flexible(
                               child: Text(
-                                widget.nombreProducto,
+                                widget.nombreProducto.characters.length > 15
+                                    ? '${widget.nombreProducto.characters.take(12)}...'
+                                    : widget.nombreProducto,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
@@ -7308,13 +7325,22 @@ final estaOcupada = horariosOcupados.contains(keyHora);
                     ), // cierra SizedBox (altura fija del texto)
                   ),   // cierra GestureDetector
                 ),     // cierra Expanded
-
+                    ],
+                  ),
+                  Positioned(
+                    right: 0,
+                    bottom: 0,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
                 // 🚨 Si ya pasó la verificación → botón de emergencias
                 // 🛡️ Si no → escudo normal
                 if (!_estadoEscudoCargado)
   const SizedBox(width: 52, height: 52)
 else
-  _envolverEscudo(EscudoSeguridadWidget(
+  Transform.translate(
+    offset: const Offset(0, 15),
+    child: _envolverEscudo(EscudoSeguridadWidget(
                     estado: _conversationStatus,
                     isActive: _iaActiva,
                     videoVistoInicial: _iaActiva,
@@ -7381,8 +7407,12 @@ else
                       setState(() => _panelAnalisisAbierto = !_panelAnalisisAbierto);
                     },
                   )),
-              ],
-            ),   // cierra Row
+                ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),   // cierra Stack
             ),   // cierra SizedBox(height: 70)
           ),     // cierra Padding
         ),       // cierra Container

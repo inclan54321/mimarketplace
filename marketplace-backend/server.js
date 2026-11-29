@@ -10591,11 +10591,23 @@ app.put('/api/conversaciones/:id/fijar', verificarTokenFirebase, async (req, res
         }
 
         const result = await pool.query(
-            `UPDATE conversaciones_app 
-             SET fijada = $1 
-             WHERE id = $2 
-             RETURNING *`,
-            [fijada === true, id]
+            `UPDATE conversaciones_app
+             SET fijada_usuario1 = CASE
+                   WHEN usuario1_id = $3 THEN $1
+                   ELSE fijada_usuario1
+                 END,
+                 fijada_usuario2 = CASE
+                   WHEN usuario2_id = $3 THEN $1
+                   ELSE fijada_usuario2
+                 END
+             WHERE id = $2
+               AND (usuario1_id = $3 OR usuario2_id = $3)
+             RETURNING id,
+                 CASE
+                   WHEN usuario1_id = $3 THEN fijada_usuario1
+                   ELSE fijada_usuario2
+                 END AS fijada`,
+            [fijada === true, id, req.usuarioAutenticado]
         );
 
         if (result.rows.length === 0) {
