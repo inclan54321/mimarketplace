@@ -1,16 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:drawable="@android:color/black" />
     <item>
-        <inset
-            android:insetLeft="10%"
-            android:insetRight="10%"
-            android:insetTop="30%"
-            android:insetBottom="30%">
-            <bitmap
-                android:gravity="center"
-                android:src="@drawable/launch_image"
-                android:scaleType="fitCenter" />
-        </inset>
+        <bitmap android:gravity="fill" android:src="@drawable/background"/>
+    </item>
+    <item>
+        <bitmap android:gravity="center" android:src="@drawable/splash"/>
     </item>
 </layer-list>

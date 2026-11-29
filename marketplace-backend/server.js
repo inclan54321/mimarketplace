@@ -14243,6 +14243,36 @@ app.post('/api/actividad-diaria', async (req, res) => {
     }
 });
 
+app.get('/api/usuarios/:uid/verificado', verificarTokenFirebase, async (req, res) => {
+    try {
+        const { uid } = req.params;
+
+        const result = await pool.query(
+            'SELECT verificado FROM usuarios WHERE uid = $1',
+            [uid]
+        );
+
+        if (result.rows.length === 0) {
+            return res.status(404).json({
+                error: 'Usuario no encontrado'
+            });
+        }
+
+        const verificado = result.rows[0].verificado === true;
+
+        console.log(`>>> 🔵 [VERIFICADO] Estado consultado: ${verificado}`);
+
+        return res.json({ verificado });
+
+    } catch (error) {
+        console.error('>>> ❌ Error consultando verificado:', error);
+
+        return res.status(500).json({
+            error: 'Error consultando verificación'
+        });
+    }
+});
+
 app.get('/api/usuarios/:uid', verificarTokenFirebase, async (req, res) => {
     try {
         const { uid } = req.params;

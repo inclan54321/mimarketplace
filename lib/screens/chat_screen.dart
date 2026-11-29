@@ -91,6 +91,7 @@ class _ChatScreenState extends State<ChatScreen>
 
   // 🔥 NUEVO: Si el otro usuario está en línea
   bool _otroUsuarioEnLinea = false;
+  bool _otroUsuarioVerificado = false;
   Timer? _presenciaTimer;
   String? _ultimaConexion;
 
@@ -893,6 +894,7 @@ void initState() {
   _obtenerOCrearConversacion();
   _marcarComoLeida(); // 🔥 NUEVO
   _obtenerFotoVendedorReal();
+  _consultarVerificacionOtroUsuario();
   _cargarProductosDelVendedor(); // 🔥 NUEVO
 
   // 🔥 NUEVO: Consultar presencia del otro usuario
@@ -1853,6 +1855,45 @@ void dispose() {
       return '';
     }
   }
+Future<void> _consultarVerificacionOtroUsuario() async {
+  try {
+    final idToken =
+        await FirebaseAuth.instance.currentUser?.getIdToken();
+
+    if (idToken == null) return;
+
+    final response = await http.get(
+      Uri.parse(
+        'https://mimarketplace-production.up.railway.app/api/usuarios/${widget.otroUsuarioId}/verificado',
+      ),
+      headers: {
+        'Authorization': 'Bearer $idToken',
+      },
+    ).timeout(const Duration(seconds: 10));
+
+    if (!mounted) return;
+
+    if (response.statusCode == 200) {
+      final data = jsonDecode(response.body);
+      final verificado = data['verificado'] == true;
+
+      setState(() {
+        _otroUsuarioVerificado = verificado;
+      });
+
+      debugPrint(
+        '>>> 🔵 [CHAT] Otro usuario verificado: $verificado',
+      );
+    } else {
+      debugPrint(
+        '>>> ⚠️ [CHAT] Error consultando verificación: ${response.statusCode}',
+      );
+    }
+  } catch (e) {
+    debugPrint('>>> ⚠️ [CHAT] Error de verificación: $e');
+  }
+}
+
 Future<void> _obtenerFotoVendedorReal() async {
   try {
     print('>>> 1. ENTRE A _obtenerFotoVendedorReal()');
@@ -7180,18 +7221,35 @@ final estaOcupada = horariosOcupados.contains(keyHora);
                       crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Text(
-                          widget.otroUsuario,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 22,
-                            fontWeight: FontWeight.w800,
-                            shadows: [
-                              Shadow(color: Colors.black26, blurRadius: 4)
+                        Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                widget.otroUsuario,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 22,
+                                  fontWeight: FontWeight.w800,
+                                  shadows: [
+                                    Shadow(
+                                      color: Colors.black26,
+                                      blurRadius: 4,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            if (_otroUsuarioVerificado) ...[
+                              const SizedBox(width: 6),
+                              const Icon(
+                                Icons.verified,
+                                color: Color(0xFF1DA1F2),
+                                size: 22,
+                              ),
                             ],
-                          ),
+                          ],
                         ),
                         Row(
                           children: [
@@ -7209,9 +7267,7 @@ final estaOcupada = horariosOcupados.contains(keyHora);
                                 ),
                               ),
                             ),
-                            const SizedBox(width: 6),
-                            const Icon(Icons.verified,
-                                color: Color(0xFF9AD0FF), size: 18),
+
                           ],
                         ),
                         // 🔥 ÚLTIMA CONEXIÓN / EN LÍNEA (siempre 1 línea, no cambia la altura)

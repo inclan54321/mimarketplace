@@ -395,7 +395,7 @@ class _ProductoFormScreenState extends State<ProductoFormScreen> {
       extendBodyBehindAppBar: true,
       resizeToAvoidBottomInset: true,
       appBar: const PreferredSize(
-        preferredSize: Size.fromHeight(140),
+        preferredSize: Size.fromHeight(150),
         child: _ProductoAppBar(),
       ),
       body: RepaintBoundary(
@@ -404,7 +404,7 @@ class _ProductoFormScreenState extends State<ProductoFormScreen> {
           padding: const EdgeInsets.only(
             left: 16,
             right: 16,
-            top: 160,
+            top: 130,
             bottom: 32,
           ),
           child: Form(
@@ -940,12 +940,12 @@ class _BottomWaveClipper extends CustomClipper<Path> {
   @override
   Path getClip(Size size) {
     final path = Path()
-      ..lineTo(0, size.height - 20)
+      ..lineTo(0, size.height - 8)
       ..quadraticBezierTo(
         size.width * 0.5,
-        size.height + 20,
+        size.height + 8,
         size.width,
-        size.height - 20,
+        size.height - 8,
       )
       ..lineTo(size.width, 0)
       ..close();
