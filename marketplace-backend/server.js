@@ -9596,7 +9596,11 @@ app.get('/api/conversaciones/:usuario_id', verificarTokenFirebase, async (req, r
         }
 
         const result = await pool.query(
-            `SELECT c.*, 
+            `SELECT c.*,
+             CASE
+               WHEN c.usuario1_id = $1 THEN c.fijada_usuario1
+               ELSE c.fijada_usuario2
+             END AS mi_fijada,
              u1.nombre AS nombre1,
              u2.nombre AS nombre2,
              u1.foto_perfil AS foto_perfil1,
@@ -9640,7 +9644,27 @@ app.get('/api/conversaciones/:usuario_id', verificarTokenFirebase, async (req, r
             [usuario_id]
         );
         console.log('Conversaciones encontradas:', result.rows.length);
-        res.json(result.rows);
+
+        const conversaciones = result.rows.map(c => {
+            const {
+                fijada_usuario1,
+                fijada_usuario2,
+                mi_fijada,
+                ...conversacion
+            } = c;
+
+            console.log('>>> 📌 [LECTURA FIJACION]', {
+                conversacion: c.id,
+                fijada: mi_fijada === true
+            });
+
+            return {
+                ...conversacion,
+                fijada: mi_fijada === true
+            };
+        });
+
+        res.json(conversaciones);
     } catch (error) {
         console.error('Error al obtener conversaciones:', error);
         res.status(500).json({ error: error.message });
@@ -10590,32 +10614,37 @@ app.put('/api/conversaciones/:id/fijar', verificarTokenFirebase, async (req, res
             });
         }
 
+        const columna = convData.usuario1_id === req.usuarioAutenticado
+            ? 'fijada_usuario1'
+            : 'fijada_usuario2';
+
         const result = await pool.query(
             `UPDATE conversaciones_app
-             SET fijada_usuario1 = CASE
-                   WHEN usuario1_id = $3 THEN $1
-                   ELSE fijada_usuario1
-                 END,
-                 fijada_usuario2 = CASE
-                   WHEN usuario2_id = $3 THEN $1
-                   ELSE fijada_usuario2
-                 END
+             SET ${columna} = $1
              WHERE id = $2
                AND (usuario1_id = $3 OR usuario2_id = $3)
-             RETURNING id,
-                 CASE
-                   WHEN usuario1_id = $3 THEN fijada_usuario1
-                   ELSE fijada_usuario2
-                 END AS fijada`,
+             RETURNING id, fijada_usuario1, fijada_usuario2`,
             [fijada === true, id, req.usuarioAutenticado]
         );
+
+        console.log('>>> 📌 [FIJACION] Columna:', columna);
+        console.log('>>> 📌 [FIJACION] Valor solicitado:', fijada);
+        console.log('>>> 📌 [FIJACION] Filas actualizadas:', result.rowCount);
+        console.log('>>> 📌 [FIJACION] Guardado en DB:', result.rows[0]);
 
         if (result.rows.length === 0) {
             return res.status(404).json({ error: 'Conversación no encontrada' });
         }
 
         console.log(`>>> 📌 Conversación ${id} ${fijada ? 'fijada' : 'desfijada'}`);
-        res.json({ success: true, conversacion: result.rows[0] });
+
+        res.json({
+            success: true,
+            conversacion: {
+                id: result.rows[0].id,
+                fijada: result.rows[0][columna] === true
+            }
+        });
     } catch (error) {
         console.error('Error al fijar conversación:', error);
         res.status(500).json({ error: error.message });
