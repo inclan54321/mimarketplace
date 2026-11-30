@@ -24,10 +24,12 @@ import 'seleccionar_lugar_mapa_screen.dart';
 import 'ver_mapa_propuesta_screen.dart';
 import 'package:maplibre_gl/maplibre_gl.dart';
 import 'package:flutter_sound/flutter_sound.dart' hide PlayerState;
+import 'package:logger/logger.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:audioplayers/audioplayers.dart';
+import '../services/chat_resources_service.dart';
 import '../widgets/escudo_seguridad_widget.dart'; // 🔥 NUEVO
 import '../widgets/modal_escudo_uber.dart'; // 🔥 NUEVO
 import '../services/chat_service.dart';        // 🔥 NUEVO
@@ -100,6 +102,9 @@ class _ChatScreenState extends State<ChatScreen>
 
   // 🔥 NUEVO: CACHÉ DE FOTOS DE PERFIL EN MEMORIA
   final Map<String, String> _cacheFotosPerfil = {};
+
+  final Set<String> _fotosPerfilActualizadas = {};
+  final Map<String, Future<String>> _fotosPerfilEnCurso = {};
   int _calificacionSeleccionada = 0;
   ConversationStatus _conversationStatus = ConversationStatus.neutral;
   final Set<int> _mensajesTachados = {};
@@ -213,7 +218,7 @@ class _ChatScreenState extends State<ChatScreen>
   bool _isAudioPlaying = false;
 
   // 🔥 NUEVO: REPRODUCTOR PARA SONIDOS DE UI (botón de grabación)
-  final AudioPlayer _uiSoundPlayer = AudioPlayer();
+
 
   // 🚨 REPRODUCTOR PARA SONIDO DE EMERGENCIA
   final AudioPlayer _emergencySoundPlayer = AudioPlayer();
@@ -592,7 +597,7 @@ class _ChatScreenState extends State<ChatScreen>
       final key = 'escudo_activo_${widget.conversacionId}';
       final activoLocal = prefs.getBool(key) ?? false;
 
-      if (mounted) {
+      if (mounted && _iaActiva != activoLocal) {
         setState(() {
           _iaActiva = activoLocal;
         });
@@ -991,14 +996,7 @@ Future<void> _verificarCalificacion() async {
     print('>>> 🔥 12. _calificacionPendiente: $_calificacionPendiente');
     print('>>> 🔥 13. _productoId: $_productoId');
     
-    // 🔥 ESTO FUERZA LA RECONSTRUCCIÓN DEL LISTVIEW
-    print('>>> 🔥 14. Ejecutando addPostFrameCallback...');
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      print('>>> 🔥 15. addPostFrameCallback EJECUTADO - forzando setState');
-      setState(() {
-        print('>>> 🔥 16. setState dentro de addPostFrameCallback - _vendedorId: "$_vendedorId"');
-      });
-    });
+
     
     print('>>> 🔥 17. _verificarCalificacion() TERMINÓ');
     
@@ -1018,10 +1016,11 @@ void initState() {
 
   print('>>> 🔥 ====== INITSTATE - CHATSCREEN ======');
   print('>>> 🔥 widget.conversacionId: ${widget.conversacionId}');
-    _verificarCalificacion();
- _prueba();
+  _verificarCalificacion();
   // 🔥 INICIALIZAR GRABADOR DE AUDIO
-  _audioRecorder = FlutterSoundRecorder();
+  _audioRecorder = FlutterSoundRecorder(
+    logLevel: Level.error,
+  );
   _audioRecorder!.openRecorder();
 
   // 🔥 INICIALIZAR ANIMACIÓN DEL CÍRCULO OSCILANTE
@@ -1149,7 +1148,7 @@ void dispose() {
   _controller.dispose();
   _audioRecorder?.closeRecorder();
   _audioPlayer.dispose();
-  _uiSoundPlayer.dispose();  // 🔥 LIBERAR REPRODUCTOR DE UI
+
   _emergencySoundPlayer.dispose();  // 🚨 LIBERAR REPRODUCTOR DE EMERGENCIA
   _recordingTimer?.cancel();  // 🔥 NUEVO
   _presenciaTimer?.cancel();  // 🔥 NUEVO
@@ -1204,27 +1203,71 @@ void dispose() {
     }
   }
 
+  String _claveFotoPerfil(String uid, String usuarioId) =>
+      'chat_foto_perfil_${uid}_$usuarioId';
+
   Future<String> _getFotoPerfil(String usuarioId) async {
-    // 🔥 SI YA LA TENEMOS EN MEMORIA, DEVOLVERLA SIN PEDIR AL SERVIDOR
-    if (_cacheFotosPerfil.containsKey(usuarioId)) {
-      return _cacheFotosPerfil[usuarioId]!;
+    if (_fotosPerfilActualizadas.contains(usuarioId)) {
+      return _cacheFotosPerfil[usuarioId] ?? '';
     }
+
+    final existente = _fotosPerfilEnCurso[usuarioId];
+
+    if (existente != null) {
+      return existente;
+    }
+
+    final futuro = _consultarFotoPerfil(usuarioId);
+    _fotosPerfilEnCurso[usuarioId] = futuro;
+
+    try {
+      return await futuro;
+    } finally {
+      _fotosPerfilEnCurso.remove(usuarioId);
+    }
+  }
+
+  Future<String> _consultarFotoPerfil(String usuarioId) async {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+
+    if (uid == null) return '';
 
     try {
       final response = await http.get(
-        Uri.parse('https://mimarketplace-production.up.railway.app/api/perfil/foto/$usuarioId'),
-      );
+        Uri.parse(
+          'https://mimarketplace-production.up.railway.app/api/perfil/foto/$usuarioId',
+        ),
+      ).timeout(const Duration(seconds: 10));
+
+      if (!mounted ||
+          FirebaseAuth.instance.currentUser?.uid != uid) {
+        return '';
+      }
+
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
-        final foto = data['foto_perfil'] ?? '';
-        // 🔥 GUARDAR EN CACHÉ
+        final foto = data['foto_perfil']?.toString() ?? '';
+
         _cacheFotosPerfil[usuarioId] = foto;
+        _fotosPerfilActualizadas.add(usuarioId);
+
+        final prefs = await SharedPreferences.getInstance();
+
+        if (mounted &&
+            FirebaseAuth.instance.currentUser?.uid == uid) {
+          await prefs.setString(
+            _claveFotoPerfil(uid, usuarioId),
+            foto,
+          );
+        }
+
         return foto;
       }
-      return '';
     } catch (e) {
-      return '';
+      debugPrint('>>> [CACHE AVATAR] Error: $e');
     }
+
+    return _cacheFotosPerfil[usuarioId] ?? '';
   }
   // ============ 🔥 NUEVO: CACHÉ DE MENSAJES ============
   Future<void> _guardarMensajesEnCache(
@@ -1346,7 +1389,6 @@ void dispose() {
       final foto = _cacheFotosPerfil[mensaje['usuario_id']];
 
       if (foto != null &&
-          foto.isNotEmpty &&
           mensaje['foto_perfil'] != foto) {
         mensaje['foto_perfil'] = foto;
         cambio = true;
@@ -1428,6 +1470,43 @@ void dispose() {
         await _cargarMensajesDesdeCache(conversacionId);
 
     if (!mounted) return;
+
+    final prefsFotos = await SharedPreferences.getInstance();
+
+    if (!mounted ||
+        FirebaseAuth.instance.currentUser?.uid != user.uid) {
+      return;
+    }
+
+    final idsFotos = <String>{
+      widget.otroUsuarioId,
+      ...cacheados.map((m) => m['usuario_id'] ?? ''),
+    };
+
+    for (final id in idsFotos) {
+      if (id.isEmpty || id == 'SYSTEM') continue;
+
+      final foto = prefsFotos.getString(
+        _claveFotoPerfil(user.uid, id),
+      );
+
+      if (foto != null) {
+        _cacheFotosPerfil[id] = foto;
+      }
+    }
+
+    for (final mensaje in cacheados) {
+      final id = mensaje['usuario_id'] ?? '';
+      final foto = _cacheFotosPerfil[id];
+
+      if (foto != null) {
+        mensaje['foto_perfil'] = foto;
+      }
+    }
+
+    debugPrint(
+      '>>> [CACHE AVATAR] ${_cacheFotosPerfil.length} URLs recuperadas',
+    );
 
     if (cacheados.isNotEmpty && _mensajes.isEmpty) {
       setState(() {
@@ -1595,7 +1674,9 @@ void dispose() {
           'texto': item['texto'] ?? '',
           'usuario_id': usuarioId,
           'hora': item['fecha'] != null
-              ? DateTime.parse(item['fecha']).toString().substring(11, 16)
+              ? DateFormat('HH:mm').format(
+                  DateTime.parse(item['fecha']).toLocal(),
+                )
               : '',
           'foto_perfil': fotoPerfil,
           'imagen': item['imagen'] ?? '',
@@ -1638,11 +1719,7 @@ void dispose() {
       // 🔥 El bloque "seguir-conversando desde mensajes" se eliminó.
       // 🔥 El backend ya borra los ||SEGUIR_CONVERSANDO|| cuando DeepSeek detecta cierre.
 
-      // 🔥 SIEMPRE VERIFICAR PROPUESTA PENDIENTE
-      await _verificarPropuestaPendiente();
 
-      // 🔥 2. GUARDAR EN CACHÉ DESPUÉS DE CARGAR DEL SERVIDOR
-      await _guardarMensajesEnCache(conversacionId, mensajesConFotos);
       // ⚡ Consultas de cierre de trato en paralelo.
       Future<http.Response> consultarEstadoTrato(String ruta) async {
         try {
@@ -1664,6 +1741,19 @@ void dispose() {
 
       final futuroCerrar = consultarEstadoTrato('cerrar-trato');
       final futuroSeguir = consultarEstadoTrato('seguir-conversando');
+
+      // ⚡ Verificar las propuestas mientras Railway
+      // responde las consultas de cierre de trato.
+      await _verificarPropuestaPendiente();
+
+      if (!mounted) return;
+
+      await _guardarMensajesEnCache(
+        conversacionId,
+        mensajesConFotos,
+      );
+
+      if (!mounted) return;
 
       try {
         _debugCartel('CONSULTA CERRAR TRATO - INICIO');
@@ -1874,8 +1964,11 @@ void dispose() {
       }
     }
 
-    if (mounted) {
-      setState(() => _propuestaEncuentroPendiente = hayPendiente);
+    if (mounted &&
+        _propuestaEncuentroPendiente != hayPendiente) {
+      setState(() {
+        _propuestaEncuentroPendiente = hayPendiente;
+      });
     }
     if (mounted) {
       unawaited(_guardarPropuestasEnCache());
@@ -3132,6 +3225,25 @@ Future<void> _obtenerFotoVendedorReal() async {
 }
 Future<void> _enviarAudio(String audioPath) async {
   try {
+    // Esperar la sincronización si todavía está en curso.
+    if (!_estadoCargado) {
+      await _cargaEnCurso;
+    }
+
+    if (!mounted) return;
+
+    if (!_estadoCargado ||
+        _chatBloqueado ||
+        _propuestaEncuentroPendiente ||
+        _requiereNuevaPropuesta ||
+        _consentimientoGrabacionPendiente ||
+        _esperaCerrarTratoCache ||
+        _esperandoConfirmacionCerrarTrato ||
+        _esperandoRespuestaOtro ||
+        _mostrarBotonesCerrarTrato) {
+      return;
+    }
+
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) return;
 
@@ -3208,8 +3320,19 @@ Future<void> _enviarAudio(String audioPath) async {
 }
 // ============ 🔥 NUEVO: INICIAR GRABACIÓN CON PRESIÓN LARGA ============
 Future<void> _startRecording() async {
+  final relojAudio = Stopwatch()..start();
+
+  print('>>> 🎙️ [RENDIMIENTO AUDIO] Botón presionado');
+
   // Pedir permisos
   final status = await Permission.microphone.request();
+
+  print(
+    '>>> 🎙️ [RENDIMIENTO AUDIO] Permisos: '
+    '${relojAudio.elapsedMilliseconds}ms',
+  );
+
+  if (!mounted) return;
   if (status != PermissionStatus.granted) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(AppLocalizations.of(context)!.chatAudioPermissionRequired)),
@@ -3247,6 +3370,11 @@ Future<void> _startRecording() async {
     // 🔥 MOSTRAR CÍRCULO EN EL CENTRO DEL BOTÓN
     _mostrarCirculoGrabacion();
     _oscilacionController.repeat(reverse: true);
+
+    print(
+      '>>> 🎙️ [RENDIMIENTO AUDIO] Animación iniciada: '
+      '${relojAudio.elapsedMilliseconds}ms',
+    );
 
     // 🔥 Iniciar timer para mostrar el tiempo
     _recordingTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
@@ -3383,12 +3511,9 @@ void _cancelRecording() {
 }
 // ============ 🔥 NUEVO: REPRODUCIR SONIDO DE UI ============
 Future<void> _reproducirSonidoUI(String assetPath) async {
-  try {
-    await _uiSoundPlayer.stop();
-    await _uiSoundPlayer.play(AssetSource(assetPath));
-  } catch (e) {
-    print('Error al reproducir sonido UI: $e');
-  }
+  await ChatResourcesService.instance.reproducirSonido(
+    assetPath,
+  );
 }
 
 // 🚨 REPRODUCIR SONIDO DE EMERGENCIA
@@ -8470,7 +8595,10 @@ else
               itemBuilder: (context, index) {
   final mensaje = _mensajes[_mensajes.length - 1 - index];
   final esMio = mensaje['usuario_id'] == user?.uid;
-  final fotoPerfil = mensaje['foto_perfil'] ?? '';
+  final fotoPerfil =
+      _cacheFotosPerfil[mensaje['usuario_id']] ??
+      mensaje['foto_perfil'] ??
+      '';
 
   // 🔥 VERIFICAR SI ES AUDIO (archivo .m4a)
   final bool esAudio = mensaje['imagen'] != null && 
@@ -9328,7 +9456,15 @@ if (_esSolicitudCalificacion(mensaje['texto'] ?? '')) {
           recordingTime: _recordingTime,
           mostrarMensajeCancelar: _mostrarMensajeCancelar,
           onStart: () async {
-            if (!_estadoCargado) return;
+            if (!_estadoCargado && !_inputLibreCache) return;
+
+            if (_chatBloqueado ||
+                _propuestaEncuentroPendiente ||
+                _requiereNuevaPropuesta ||
+                _consentimientoGrabacionPendiente) {
+              return;
+            }
+
             await _startRecording();
           },
           onStop: _stopRecordingAndSend,

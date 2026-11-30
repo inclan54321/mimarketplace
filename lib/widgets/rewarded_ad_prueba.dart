@@ -1,61 +1,128 @@
 import 'package:flutter/material.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 import 'dart:async';
+
 class RewardedAdManager {
   static RewardedAd? _rewardedAd;
-  static bool _isAdLoaded = false;
+  static bool _mostrandoAnuncio = false;
 
-  // 🔥 Completer para saber cuándo termina la carga
   static Completer<bool>? _loadCompleter;
+  static DateTime? _fechaCarga;
 
-  // 🔥 ID de UNIDAD de Recompensado de PRUEBA (NO genera ingresos)
-  static const String _adUnitId = 'ca-app-pub-3940256099942544/5224354917';
+  // Margen de seguridad antes de la caducidad.
+  static const Duration _vigencia =
+      Duration(minutes: 55);
 
+  // ID de prueba.
+  static const String _adUnitId =
+      'ca-app-pub-3940256099942544/5224354917';
+
+  // ⚡ Comprobar si ya existe un anuncio válido.
+  static bool get isAdLoaded {
+    return _rewardedAd != null &&
+        _fechaCarga != null &&
+        !_mostrandoAnuncio &&
+        DateTime.now().difference(_fechaCarga!) <
+            _vigencia;
+  }
+
+  // ⚡ Precargar únicamente si es necesario.
   static void loadRewardedAd() {
-    // 🔥 Si ya hay una carga en curso, no lanzar otra
-    if (_loadCompleter != null && !_loadCompleter!.isCompleted) {
+    if (_mostrandoAnuncio) return;
+
+    // Si ya tenemos uno válido, no consultar AdMob.
+    if (isAdLoaded) {
       return;
     }
 
-    _loadCompleter = Completer<bool>();
+    // Evitar cargas simultáneas.
+    if (_loadCompleter != null &&
+        !_loadCompleter!.isCompleted) {
+      return;
+    }
 
-    RewardedAd.load(
-      adUnitId: _adUnitId,
-      request: const AdRequest(),
-      rewardedAdLoadCallback: RewardedAdLoadCallback(
-        onAdLoaded: (ad) {
-          _rewardedAd = ad;
-          _isAdLoaded = true;
-          print('>>> ✅ Rewarded Ad de prueba cargado');
-          if (_loadCompleter != null && !_loadCompleter!.isCompleted) {
-            _loadCompleter!.complete(true);
-          }
-        },
-        onAdFailedToLoad: (error) {
-          _isAdLoaded = false;
-          print('>>> ❌ Error al cargar Rewarded Ad: $error');
-          if (_loadCompleter != null && !_loadCompleter!.isCompleted) {
-            _loadCompleter!.complete(false);
-          }
-        },
-      ),
-    );
+    // Liberar un anuncio anterior caducado.
+    final anterior = _rewardedAd;
+
+    _rewardedAd = null;
+    _fechaCarga = null;
+
+    if (anterior != null) {
+      unawaited(_liberarAnuncio(anterior));
+    }
+
+    final completer = Completer<bool>();
+    _loadCompleter = completer;
+
+    unawaited(_cargarAnuncio(completer));
   }
 
-  // 🔥 Esperar a que el anuncio esté cargado (o falle)
+  static Future<void> _cargarAnuncio(
+    Completer<bool> completer,
+  ) async {
+    try {
+      debugPrint(
+        '>>> 📢 [ADMOB] Iniciando carga de anuncio',
+      );
+
+      await RewardedAd.load(
+        adUnitId: _adUnitId,
+        request: const AdRequest(),
+        rewardedAdLoadCallback: RewardedAdLoadCallback(
+          onAdLoaded: (ad) {
+            _rewardedAd = ad;
+            _fechaCarga = DateTime.now();
+
+            if (!completer.isCompleted) {
+              completer.complete(true);
+            }
+
+            debugPrint(
+              '>>> ✅ [ADMOB] Anuncio guardado en memoria',
+            );
+          },
+          onAdFailedToLoad: (error) {
+            _rewardedAd = null;
+            _fechaCarga = null;
+
+            if (!completer.isCompleted) {
+              completer.complete(false);
+            }
+
+            debugPrint(
+              '>>> ❌ [ADMOB] Error de carga: $error',
+            );
+          },
+        ),
+      );
+    } catch (e) {
+      if (!completer.isCompleted) {
+        completer.complete(false);
+      }
+
+      debugPrint(
+        '>>> ❌ [ADMOB] Error: $e',
+      );
+    }
+  }
+
   static Future<bool> waitForAdLoaded({
     Duration timeout = const Duration(seconds: 10),
   }) async {
-    if (_isAdLoaded) return true;
+    // ⚡ Utilizar directamente el anuncio cacheado.
+    if (isAdLoaded) return true;
+
+    if (_mostrandoAnuncio) return false;
 
     loadRewardedAd();
 
-    if (_loadCompleter == null) {
-      return false;
-    }
+    final completer = _loadCompleter;
+
+    if (completer == null) return false;
 
     try {
-      return await _loadCompleter!.future.timeout(timeout);
+      await completer.future.timeout(timeout);
+      return isAdLoaded;
     } catch (_) {
       return false;
     }
@@ -65,50 +132,104 @@ class RewardedAdManager {
     required VoidCallback onRewarded,
     required VoidCallback onDismissed,
   }) async {
-    if (_rewardedAd == null || !_isAdLoaded) {
+    if (_mostrandoAnuncio) return false;
+
+    if (!isAdLoaded) {
       loadRewardedAd();
       return false;
     }
 
+    final anuncio = _rewardedAd!;
+
+    // Retirar de la caché antes de mostrarlo.
+    _rewardedAd = null;
+    _fechaCarga = null;
+    _mostrandoAnuncio = true;
+
     bool rewarded = false;
+    bool finalizado = false;
 
-    _rewardedAd!.show(
-      onUserEarnedReward: (ad, reward) {
-        rewarded = true;
-        onRewarded();
-        // 🔥 Cerrar el anuncio automáticamente después de la recompensa
-        Future.delayed(const Duration(milliseconds: 500), () {
-          ad.dispose();
-          _rewardedAd = null;
-          _isAdLoaded = false;
-          loadRewardedAd();
-        });
-      },
-    );
+    final resultado = Completer<bool>();
 
-    _rewardedAd!.fullScreenContentCallback = FullScreenContentCallback(
+    void finalizar() {
+      if (finalizado) return;
+
+      finalizado = true;
+      _mostrandoAnuncio = false;
+
+      unawaited(_liberarAnuncio(anuncio));
+
+      if (!resultado.isCompleted) {
+        resultado.complete(rewarded);
+      }
+    }
+
+    // Registrar callbacks ANTES de mostrar.
+    anuncio.fullScreenContentCallback =
+        FullScreenContentCallback(
       onAdShowedFullScreenContent: (ad) {
-        print('>>> Anuncio mostrado');
+        debugPrint(
+          '>>> 📢 [ADMOB] Mostrando anuncio cacheado',
+        );
       },
       onAdDismissedFullScreenContent: (ad) {
-        print('>>> Anuncio cerrado por el usuario');
-        onDismissed();
-        ad.dispose();
-        _rewardedAd = null;
-        _isAdLoaded = false;
-        loadRewardedAd();
+        debugPrint(
+          '>>> 📢 [ADMOB] Anuncio cerrado',
+        );
+
+        finalizar();
+
+        try {
+          onDismissed();
+        } catch (e) {
+          debugPrint('>>> [ADMOB] Error callback: $e');
+        }
       },
       onAdFailedToShowFullScreenContent: (ad, error) {
-        print('>>> Error al mostrar anuncio: $error');
-        ad.dispose();
-        _rewardedAd = null;
-        _isAdLoaded = false;
-        loadRewardedAd();
+        debugPrint(
+          '>>> ❌ [ADMOB] Error mostrando: $error',
+        );
+
+        finalizar();
       },
     );
 
-    return rewarded;
+    try {
+      await anuncio.show(
+        onUserEarnedReward: (ad, reward) {
+          if (rewarded) return;
+
+          rewarded = true;
+
+          try {
+            onRewarded();
+          } catch (e) {
+            debugPrint(
+              '>>> [ADMOB] Error recompensa: $e',
+            );
+          }
+        },
+      );
+    } catch (e) {
+      debugPrint(
+        '>>> ❌ [ADMOB] Error show: $e',
+      );
+
+      finalizar();
+    }
+
+    return resultado.future;
   }
 
-  static bool get isAdLoaded => _isAdLoaded;
+  static Future<void> _liberarAnuncio(
+    RewardedAd anuncio,
+  ) async {
+    try {
+      await anuncio.dispose();
+    } catch (e) {
+      debugPrint(
+        '>>> ⚠️ [ADMOB] Error liberando anuncio: $e',
+      );
+    }
+  }
 }

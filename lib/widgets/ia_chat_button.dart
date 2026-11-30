@@ -20,11 +20,7 @@ class IaChatButton extends StatefulWidget {
 class _IaChatButtonState extends State<IaChatButton> {
   bool _isLoading = false;
 
-  @override
-  void initState() {
-    super.initState();
-    RewardedAdManager.loadRewardedAd();
-  }
+
 
   void _handleToggle() async {
     if (widget.isActive) {

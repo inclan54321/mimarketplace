@@ -13,6 +13,7 @@ import 'imagen_completa_screen.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'todas_categorias_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../widgets/rewarded_ad_prueba.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -26,6 +27,7 @@ class _HomeScreenState extends State<HomeScreen>
 
   static bool _reportandoActividad = false;
   Timer? _timerActividadDiaria;
+  Timer? _timerPrecargaAnuncio;
   bool _showSwipeIndicator = true;
   final ScrollController _scrollController = ScrollController();
   
@@ -218,7 +220,10 @@ final TextEditingController _busquedaController = TextEditingController();
     final prefs = await SharedPreferences.getInstance();
 
     final guardado = prefs.getString(clave);
-    if (guardado != null && guardado.isNotEmpty && mounted) {
+    if (guardado != null &&
+    guardado.isNotEmpty &&
+    mounted &&
+    _codigoPais != guardado) {
       setState(() => _codigoPais = guardado);
     }
 
@@ -234,7 +239,9 @@ final TextEditingController _busquedaController = TextEditingController();
         final data = jsonDecode(r.body);
         final codigo = _limpiarCodigoPais(data['pais']?.toString());
         await prefs.setString(clave, codigo);
-        if (mounted) setState(() => _codigoPais = codigo);
+        if (mounted && _codigoPais != codigo) {
+  setState(() => _codigoPais = codigo);
+}
       }
     } catch (e) {
       print('Error al cargar país: $e');
@@ -317,13 +324,36 @@ Future<void> _cargarProductosDestacados() async {
   try {
     print('>>> 1. INICIANDO CARGA DE DESTACADOS');
 
-    // 🔥 1. CARGAR IMPULSADOS PRIMERO (con token)
-    final idTokenImpulsados = await FirebaseAuth.instance.currentUser?.getIdToken();
-    final impulsadosResponse = await http.get(
-      Uri.parse('https://mimarketplace-production.up.railway.app/api/productos/impulsados'),
-      headers: {
-        if (idTokenImpulsados != null) 'Authorization': 'Bearer $idTokenImpulsados',
-      },
+    final relojHome = Stopwatch()..start();
+
+    // ⚡ Obtener token una sola vez.
+    final idToken =
+        await FirebaseAuth.instance.currentUser?.getIdToken();
+
+    final headers = <String, String>{
+      if (idToken != null)
+        'Authorization': 'Bearer $idToken',
+    };
+
+    // ⚡ Ejecutar ambas consultas simultáneamente.
+    final respuestas = await Future.wait([
+      http.get(
+        Uri.parse('https://mimarketplace-production.up.railway.app/api/productos/impulsados'),
+        headers: headers,
+      ),
+      http.get(
+        Uri.parse('https://mimarketplace-production.up.railway.app/api/productos'),
+        headers: headers,
+      ),
+    ]);
+
+    if (!mounted) return;
+
+    final impulsadosResponse = respuestas[0];
+    final response = respuestas[1];
+
+    debugPrint(
+      '>>> [CARGA HOME] Consultas: ${relojHome.elapsedMilliseconds}ms',
     );
 
     print('>>> IMPULSADOS STATUS: ${impulsadosResponse.statusCode}');
@@ -338,14 +368,7 @@ Future<void> _cargarProductosDestacados() async {
       print('>>> IMPULSADOS: ${impulsados.length}');
     }
 
-    // 🔥 2. CARGAR DESTACADOS NORMALES (con token)
-    final idTokenProductos = await FirebaseAuth.instance.currentUser?.getIdToken();
-    final response = await http.get(
-      Uri.parse('https://mimarketplace-production.up.railway.app/api/productos'),
-      headers: {
-        if (idTokenProductos != null) 'Authorization': 'Bearer $idTokenProductos',
-      },
-    );
+
     print('>>> 2. STATUS CODE: ${response.statusCode}');
 
     if (response.statusCode == 200) {
@@ -389,9 +412,35 @@ Future<void> _cargarProductosDestacados() async {
       SharedPreferences.getInstance()
           .then((prefs) => prefs.setString(_claveCacheDestacados, jsonCache));
 
+      if (!mounted) return;
+
       setState(() {
         _productosDestacados = listaFinal;
       });
+
+      // 🔥 Precargar el anuncio después de mostrar el catálogo.
+      _timerPrecargaAnuncio?.cancel();
+
+      _timerPrecargaAnuncio = Timer(
+        const Duration(seconds: 2),
+        () {
+          if (!mounted) return;
+
+          if (WidgetsBinding.instance.lifecycleState !=
+              AppLifecycleState.resumed) {
+            return;
+          }
+
+          if (ModalRoute.of(context)?.isCurrent != true) {
+            return;
+          }
+
+          if (!RewardedAdManager.isAdLoaded) {
+            debugPrint('>>> 📢 [HOME] Precargando anuncio');
+            RewardedAdManager.loadRewardedAd();
+          }
+        },
+      );
     }
   } catch (e) {
     print('Error al cargar productos destacados: $e');
@@ -1903,10 +1952,11 @@ Future<void> _cargarProductosDestacados() async {
                                                     child: producto.imagenDestacada != null &&
                                                             producto.imagenDestacada!
                                                                 .isNotEmpty
-                                                        ? Image.network(
-                                                            'https://mimarketplace-production.up.railway.app${producto.imagenDestacada}',
+                                                        ? CachedNetworkImage(
+                                                            imageUrl: 'https://mimarketplace-production.up.railway.app${producto.imagenDestacada}',
+memCacheWidth: 768,
                                                             fit: BoxFit.cover,
-                                                            errorBuilder:
+                                                            errorWidget:
                                                                 (_, _, _) =>
                                                                     Container(
                                                               color: Colors
@@ -1921,10 +1971,11 @@ Future<void> _cargarProductosDestacados() async {
                                                         : (producto.imagenUrl != null &&
                                                                 producto.imagenUrl!
                                                                     .isNotEmpty
-                                                            ? Image.network(
-                                                                'https://mimarketplace-production.up.railway.app${producto.imagenUrl}',
+                                                            ? CachedNetworkImage(
+                                                                imageUrl: 'https://mimarketplace-production.up.railway.app${producto.imagenUrl}',
+                                                                memCacheWidth: 768,
                                                                 fit: BoxFit.cover,
-                                                                errorBuilder:
+                                                                errorWidget:
                                                                     (_, _, _) =>
                                                                         Container(
                                                                   color: Colors
@@ -2164,6 +2215,7 @@ Future<void> _cargarProductosDestacados() async {
 
     WidgetsBinding.instance.removeObserver(this);
     _timerActividadDiaria?.cancel();
+    _timerPrecargaAnuncio?.cancel();
 
     _timerBusquedaTextual?.cancel();
     _timerBusquedaSemantica?.cancel();

@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:video_player/video_player.dart';
+import '../services/chat_resources_service.dart';
+import '../widgets/rewarded_ad_prueba.dart';
 
 class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key});
@@ -11,10 +13,22 @@ class SplashScreen extends StatefulWidget {
 class _SplashScreenState extends State<SplashScreen> {
   late VideoPlayerController _controller;
   bool _videoListo = false;
+  bool _navegando = false;
 
   @override
   void initState() {
     super.initState();
+
+    // ⚡ Preparar sonidos del chat durante el splash.
+    ChatResourcesService.instance.precargar();
+
+    // ⚡ Precargar anuncio sin bloquear el splash.
+    Future.delayed(const Duration(milliseconds: 1800), () {
+      if (!RewardedAdManager.isAdLoaded) {
+        debugPrint('>>> [ADMOB SPLASH] Iniciando precarga');
+        RewardedAdManager.loadRewardedAd();
+      }
+    });
     _iniciarVideo();
   }
 
@@ -44,7 +58,9 @@ class _SplashScreenState extends State<SplashScreen> {
   }
 
   void _irAlLogin() {
-    if (!mounted) return;
+    if (!mounted || _navegando) return;
+
+    _navegando = true;
     Navigator.of(context).pushReplacementNamed('/auth');
   }
 

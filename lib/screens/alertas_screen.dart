@@ -445,7 +445,6 @@ class _AlertasScreenState extends State<AlertasScreen> {
       if ((a['encuentro_id'] ?? 0) != encuentroId) continue;
       final tipo = a['tipo'] ?? '';
       if (tipo == 'recordatorio_10m' ||
-          tipo == 'encuentro' ||
           tipo == 'esperando_verificacion' ||
           tipo == 'verificar_identidad') {
         return i == index;

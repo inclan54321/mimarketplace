@@ -103,8 +103,6 @@ class _EscudoSeguridadWidgetState extends State<EscudoSeguridadWidget>
     print('>>> 🛡️ Escudo initState - videoVistoInicial: ${widget.videoVistoInicial}');
 
 
-    RewardedAdManager.loadRewardedAd();
-
     // Controladores para efectos
     _ondasController = AnimationController(
       vsync: this,

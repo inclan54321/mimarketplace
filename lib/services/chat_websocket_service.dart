@@ -69,7 +69,7 @@ class ChatWebSocketService {
 
       if (!_activo ||
           FirebaseAuth.instance.currentUser?.uid != usuarioId) {
-        await canal.sink.close(status.goingAway);
+        await canal.sink.close(status.normalClosure);
         return;
       }
 
@@ -172,13 +172,38 @@ class ChatWebSocketService {
 
   void desconectar() {
     _activo = false;
+
     _pingTimer?.cancel();
+    _pingTimer = null;
+
     _reconnectTimer?.cancel();
-    _sub?.cancel();
-    try {
-      _channel?.sink.close(status.goingAway);
-    } catch (_) {}
+    _reconnectTimer = null;
+
+    final suscripcion = _sub;
+    final canal = _channel;
+
+    _sub = null;
     _channel = null;
+
+    unawaited(_cerrarConexion(suscripcion, canal));
+
     print('>>> 🔌 WS desconectado');
+  }
+
+  Future<void> _cerrarConexion(
+    StreamSubscription? suscripcion,
+    WebSocketChannel? canal,
+  ) async {
+    try {
+      await suscripcion?.cancel();
+    } catch (e) {
+      print('>>> ⚠️ WS error cancelando suscripción: $e');
+    }
+
+    try {
+      await canal?.sink.close(status.normalClosure);
+    } catch (e) {
+      print('>>> ⚠️ WS error cerrando conexión: $e');
+    }
   }
 }

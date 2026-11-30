@@ -12,7 +12,7 @@ import 'package:smart_liveliness_detection/smart_liveliness_detection.dart';
 import 'package:google_mlkit_face_detection/google_mlkit_face_detection.dart' as mlkit;
 import 'package:http/http.dart' as http;
 import 'dart:convert';
-import 'chat_screen.dart';
+
 import 'pantalla_verificar_identidad_otro.dart';
 
 class PantallaVerificacionEncuentro extends StatefulWidget {
@@ -41,7 +41,7 @@ class _PantallaVerificacionEncuentroState
   double? _userLng;
   double? _lugarLat;
   double? _lugarLng;
-  final bool _verificadoFacial = false;
+  bool _verificadoFacial = false;
   bool _ambosPresentes = false;
 
   Timer? _polling;
@@ -106,7 +106,33 @@ class _PantallaVerificacionEncuentroState
       }
 
       // 3. Verificar estado inicial (¿ya verifiqué antes?)
+      final tokenEstado =
+          await FirebaseAuth.instance.currentUser?.getIdToken();
+
+      final respuestaEstado = await http.get(
+        Uri.parse(
+          '$_baseUrl/api/encuentro/${widget.encuentroId}/mi-estado-verificacion',
+        ),
+        headers: {
+          if (tokenEstado != null)
+            'Authorization': 'Bearer $tokenEstado',
+        },
+      ).timeout(const Duration(seconds: 15));
+
+      if (!mounted) return;
+
+      if (respuestaEstado.statusCode != 200) {
+        throw Exception('No se pudo consultar la verificación');
+      }
+
+      final estadoFacial = jsonDecode(respuestaEstado.body);
+
+      _verificadoFacial =
+          estadoFacial['mi_selfie_existe'] == true;
+
       await _consultarEstado();
+
+      if (!mounted) return;
 
       if (_verificadoFacial) {
         setState(() {
@@ -327,8 +353,13 @@ class _PantallaVerificacionEncuentroState
     }
   }
 
+  bool _verificandoFacial = false;
+
   Future<void> _verificarFacial() async {
+    if (_verificandoFacial) return;
+
     setState(() {
+      _verificandoFacial = true;
       _mensajeEstado = 'Iniciando reconocimiento facial...';
     });
 
@@ -382,6 +413,13 @@ class _PantallaVerificacionEncuentroState
       debugPrint('>>> Leyendo bytes de la selfie...');
       final XFile imageFile = result['imageFile'] as XFile;
       final selfieBytes = await imageFile.readAsBytes();
+
+      try {
+        await File(imageFile.path).delete();
+      } catch (_) {}
+
+      if (!mounted) return;
+
       debugPrint('>>> Selfie bytes: ${selfieBytes.length}');
 
       // 🔥 VALIDAR QUE LA CARA ESTÉ DENTRO DEL ÓVALO
@@ -391,119 +429,216 @@ class _PantallaVerificacionEncuentroState
         return;
       }
 
-      // Marcar como verificado en el server Y GUARDAR LA SELFIE
+      if (!mounted) return;
+
       final user = FirebaseAuth.instance.currentUser;
-      try {
-        // Convertir selfie a base64
-        final selfieBase64 = base64Encode(selfieBytes);
-        debugPrint('>>> Selfie base64 length: ${selfieBase64.length}');
+      if (user == null) return;
 
-        final idToken = await FirebaseAuth.instance.currentUser?.getIdToken();
-        final r = await http.post(
-          Uri.parse('$_baseUrl/api/encuentro/verificar-facial'),
-          headers: {
-            'Content-Type': 'application/json',
-            if (idToken != null) 'Authorization': 'Bearer $idToken',
-          },
-          body: jsonEncode({
-            'encuentro_id': widget.encuentroId,
-            'usuario_id': user?.uid ?? '',
-            'aprobado': true,
-            'confianza': 1.0,
-            'selfie_base64': selfieBase64,
-          }),
-        );
+      final idToken = await user.getIdToken();
+      if (!mounted || idToken == null) return;
 
-        debugPrint('>>> Verificar-facial status: ${r.statusCode}');
-        debugPrint('>>> Verificar-facial body: ${r.body}');
+      final headers = {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer $idToken',
+      };
 
-        // 🔥 NUEVO: verificar estado cruzado
-        try {
-          final dataVF = jsonDecode(r.body);
-          final estadoCruzado = dataVF['estado_cruzado'];
+      // Consultar si el otro usuario ya registró su selfie.
+      final estado = await http.get(
+        Uri.parse(
+          '$_baseUrl/api/encuentro/${widget.encuentroId}/mi-estado-verificacion',
+        ),
+        headers: headers,
+      ).timeout(const Duration(seconds: 15));
 
-          if (estadoCruzado == 'esperando_al_otro') {
-            // Mostrar pantalla de espera
-            if (mounted) {
-              Navigator.of(context).pop(); // Cerrar pantalla de verificación
-              showDialog(
-                context: context,
-                barrierDismissible: false,
-                builder: (dialogCtx) => AlertDialog(
-                  title: const Text('⏳ Esperando al otro usuario'),
-                  content: const Text(
-                    'Tu selfie fue registrada. Ahora el otro usuario debe tomarse la suya para que ambos se verifiquen.',
-                  ),
-                  actions: [
-                    TextButton(
-                      onPressed: () {
-                        Navigator.pop(dialogCtx);
-                        Navigator.pop(context);
-                      },
-                      child: const Text('Ir a Alertas'),
-                    ),
-                  ],
-                ),
-              );
-            }
-            return;
-          }
+      if (!mounted) return;
 
-          if (estadoCruzado == 'listo_para_verificar') {
-            // Ir directo a verificar la identidad del otro
-            if (mounted) {
-              Navigator.of(context).pushReplacement(
-                MaterialPageRoute(
-                  builder: (_) => PantallaVerificarIdentidadOtro(
-                    encuentroId: widget.encuentroId,
-                  ),
-                ),
-              );
-            }
-            return;
-          }
-        } catch (e) {
-          debugPrint('>>> Error procesando estado cruzado: $e');
-        }
-      } catch (e) {
-        debugPrint('>>> Error marcando verificación: $e');
+      if (estado.statusCode != 200) {
+        throw Exception('No se pudo consultar el encuentro');
       }
 
-      // 🔥 Obtener los datos para abrir el chat
-      final datosChat = await _obtenerDatosParaChat();
+      final datos =
+          jsonDecode(estado.body) as Map<String, dynamic>;
 
-      if (datosChat == null) {
-        setState(() => _mensajeEstado = 'No se pudieron cargar los datos del chat.');
-        return;
-      }
+      Map<String, dynamic>? decision;
 
-      // 🔥 Volver y abrir el chat de la conversación
-      if (mounted) {
-        Navigator.of(context).pop(); // Cerrar pantalla de verificación
+      final selfieBase64 = base64Encode(selfieBytes);
 
-        Navigator.of(context).push(
+      Future<Map<String, dynamic>?> comparar() async {
+        return Navigator.of(context).push<Map<String, dynamic>>(
           MaterialPageRoute(
-            builder: (_) => ChatScreen(
-              conversacionId: datosChat['conversacion_id'].toString(),
-              otroUsuario: datosChat['otro_usuario_nombre'] ?? 'Usuario',
-              otroUsuarioId: datosChat['otro_usuario_id'] ?? '',
-              nombreProducto: datosChat['producto_nombre'] ?? 'Producto',
-              productoImagen: datosChat['producto_imagen'] ?? '',
-              productoId: datosChat['producto_id']?.toString() ?? '',
-              productoPrecio: datosChat['producto_precio']?.toString() ?? '0',
-              productoCategoria: datosChat['producto_categoria'] ?? '',
-              productoDescripcion: datosChat['producto_descripcion'] ?? '',
-              productoDireccion: datosChat['producto_direccion'] ?? '',
-              fotoPerfil: datosChat['otro_usuario_foto'] ?? '',
-              productoImagenesReales: datosChat['producto_imagenes_reales'] ?? '',
+            builder: (_) => PantallaVerificarIdentidadOtro(
+              encuentroId: widget.encuentroId,
+              soloDecision: true,
             ),
           ),
         );
       }
+
+      // B debe comparar la selfie de A antes de enviar la suya.
+      if (datos['otro_selfie_existe'] == true &&
+          !_esRevisorGoogle) {
+
+        decision = await comparar();
+
+        if (!mounted) return;
+
+        if (decision == null) {
+          setState(() {
+            _mensajeEstado =
+                'Comparación cancelada. Tomá una nueva selfie.';
+          });
+
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Para completar tu verificación debés repetir el reconocimiento facial.',
+              ),
+              backgroundColor: Colors.orange,
+            ),
+          );
+
+          return;
+        }
+      }
+
+      Future<http.Response> enviar() {
+        return http.post(
+          Uri.parse(
+            '$_baseUrl/api/encuentro/verificar-facial',
+          ),
+          headers: headers,
+          body: jsonEncode({
+            'encuentro_id': widget.encuentroId,
+            'usuario_id': user.uid,
+            'aprobado': true,
+            'confianza': 1.0,
+            'selfie_base64': selfieBase64,
+
+            if (decision != null) ...decision!,
+          }),
+        ).timeout(const Duration(seconds: 30));
+      }
+
+      var r = await enviar();
+
+      if (!mounted) return;
+
+      var data =
+          jsonDecode(r.body) as Map<String, dynamic>;
+
+      // Protección si ambos comenzaron simultáneamente.
+      if (r.statusCode == 409 &&
+          data['codigo'] == 'COMPARACION_REQUERIDA' &&
+          decision == null) {
+
+        decision = await comparar();
+
+        if (!mounted) return;
+
+        if (decision == null) {
+          setState(() {
+            _mensajeEstado =
+                'Comparación cancelada. Tomá una nueva selfie.';
+          });
+
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Debés repetir el reconocimiento facial.',
+              ),
+              backgroundColor: Colors.orange,
+            ),
+          );
+
+          return;
+        }
+
+        r = await enviar();
+
+        if (!mounted) return;
+
+        data = jsonDecode(r.body) as Map<String, dynamic>;
+      }
+
+      if (r.statusCode != 200 &&
+          r.statusCode != 201) {
+        throw Exception(
+          data['error'] ??
+              'No se pudo registrar la verificación',
+        );
+      }
+
+      final estadoCruzado = data['estado_cruzado'];
+
+      // Conservar el flujo anterior cuando corresponda.
+      if (estadoCruzado == 'listo_para_verificar' &&
+          decision == null) {
+
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(
+            builder: (_) => PantallaVerificarIdentidadOtro(
+              encuentroId: widget.encuentroId,
+            ),
+          ),
+        );
+
+        return;
+      }
+
+      if (![
+        'identidad_rechazada',
+        'comparacion_completada',
+        'esperando_al_otro',
+      ].contains(estadoCruzado)) {
+        throw Exception(
+          'No se pudo confirmar el estado de la verificación',
+        );
+      }
+
+      final mensaje =
+          estadoCruzado == 'identidad_rechazada'
+              ? 'Identidad rechazada. Trato cancelado.'
+              : estadoCruzado == 'comparacion_completada'
+                  ? 'Tu selfie y comparación fueron registradas. Esperando al otro usuario.'
+                  : 'Tu selfie fue registrada. Esperando al otro usuario.';
+
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Verificación del encuentro'),
+          content: Text(mensaje),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Ir a Alertas'),
+            ),
+          ],
+        ),
+      );
+
+      if (mounted) {
+        Navigator.pop(context);
+      }
+
     } catch (e) {
+      if (!mounted) return;
+
       setState(() {
         _mensajeEstado = 'Error en reconocimiento: $e';
       });
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(_mensajeEstado),
+          backgroundColor: Colors.red,
+        ),
+      );
+
+    } finally {
+      if (mounted) {
+        setState(() => _verificandoFacial = false);
+      }
     }
   }
 
@@ -524,6 +659,11 @@ class _PantallaVerificacionEncuentroState
       debugPrint('>>> Procesando imagen con ML Kit...');
       final faces = await faceDetector.processImage(inputImage);
       await faceDetector.close();
+
+      try {
+        await tempFile.delete();
+      } catch (_) {}
+
       debugPrint('>>> Caras detectadas: ${faces.length}');
 
       if (faces.isEmpty) {
@@ -616,7 +756,8 @@ class _PantallaVerificacionEncuentroState
         final data = jsonDecode(r.body) as Map<String, dynamic>;
 
         setState(() {
-          _ambosPresentes = data['ambos_presentes'] == true;
+          _ambosPresentes = data['ambos_presentes'] == true &&
+              data['chat_desbloqueado'] == true;
           if (_ambosPresentes) {
             _mensajeEstado = '✅ Ambos están presentes. Chat desbloqueado.';
           }
@@ -865,7 +1006,9 @@ class _PantallaVerificacionEncuentroState
         ),
         const SizedBox(height: 40),
         ElevatedButton.icon(
-          onPressed: _generandoSelfieDemo ? null : _verificarFacial,
+          onPressed: _generandoSelfieDemo || _verificandoFacial
+              ? null
+              : _verificarFacial,
           icon: const Icon(Icons.face),
           label: const Text('Iniciar reconocimiento facial'),
           style: ElevatedButton.styleFrom(

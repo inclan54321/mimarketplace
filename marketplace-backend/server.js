@@ -17544,41 +17544,296 @@ app.post('/api/encuentro/verificar-facial', verificarTokenFirebase, async (req, 
             });
         }
 
-        // 🔥 GUARDAR LA SELFIE SI VIENE EN BASE64
-        let fotoSelfieUrl = null;
-        if (selfie_base64 && selfie_base64.length > 0) {
-            try {
-                // Crear carpeta si no existe
-                const selfiesDir = path.join(__dirname, 'uploads/selfies');
-                if (!fs.existsSync(selfiesDir)) {
-                    fs.mkdirSync(selfiesDir, { recursive: true });
-                }
+        const { decision_cruzada, selfie_otro_id } = req.body;
 
-                // Convertir base64 a buffer
-                const base64Data = selfie_base64.replace(/^data:image\/\w+;base64,/, '');
-                const buffer = Buffer.from(base64Data, 'base64');
+        const otroIdInicial =
+            encData.usuario1_id === usuario_id
+                ? encData.usuario2_id
+                : encData.usuario1_id;
 
-                // Nombre único
-                const filename = `selfie_${encuentro_id}_${usuario_id}_${Date.now()}.jpg`;
-                const filepath = path.join(selfiesDir, filename);
+        const demo =
+            usuario_id === UID_GOOGLE_DEMO &&
+            esParejaDemoGoogle(usuario_id, otroIdInicial);
 
-                // Guardar archivo
-                fs.writeFileSync(filepath, buffer);
-                fotoSelfieUrl = `/uploads/selfies/${filename}`;
-
-                console.log(`>>> 📸 Selfie guardada: ${fotoSelfieUrl}`);
-            } catch (e) {
-                console.error('>>> ❌ Error guardando selfie:', e.message);
-            }
+        if (
+            aprobado !== true ||
+            typeof selfie_base64 !== 'string' ||
+            !selfie_base64.length
+        ) {
+            return res.status(400).json({
+                error: 'Selfie requerida'
+            });
         }
 
-        const result = await pool.query(
-            `INSERT INTO verificaciones_faciales 
-             (encuentro_id, usuario_id, aprobado, confianza, foto_selfie, fecha_selfie)
-             VALUES ($1, $2, $3, $4, $5, NOW())
-             RETURNING *`,
-            [encuentro_id, usuario_id, aprobado === true, confianza || 0, fotoSelfieUrl]
-        );
+        const clienteFacial = await pool.connect();
+
+        let fotoSelfieUrl = null;
+        let archivoSelfie = null;
+        let result;
+        let rechazoIntegrado = false;
+        let segundoIntegrado = false;
+
+        try {
+            await clienteFacial.query('BEGIN');
+
+            const encBloqueado = await clienteFacial.query(
+                `SELECT e.*,
+                        c.cerrado_por_escudo,
+                        c.cerrado_por_no_presentado,
+                        (
+                            e.fecha_encuentro >=
+                            (clock_timestamp() AT TIME ZONE 'America/Costa_Rica')
+                            - INTERVAL '15 minutes'
+                        ) AS vigente
+                 FROM encuentros_agendados e
+                 JOIN conversaciones_app c
+                   ON c.id = e.conversacion_id
+                 WHERE e.id = $1
+                 FOR UPDATE OF e`,
+                [encuentro_id]
+            );
+
+            const enc = encBloqueado.rows[0];
+
+            if (
+                !enc ||
+                !['agendado', 'tarde'].includes(enc.estado) ||
+                !enc.vigente ||
+                enc.cerrado_por_escudo ||
+                enc.cerrado_por_no_presentado
+            ) {
+                await clienteFacial.query('ROLLBACK');
+
+                return res.status(409).json({
+                    error: 'Encuentro no disponible'
+                });
+            }
+
+            const propia = await clienteFacial.query(
+                `SELECT id
+                 FROM verificaciones_faciales
+                 WHERE encuentro_id = $1
+                   AND usuario_id = $2
+                   AND aprobado = TRUE
+                 ORDER BY id DESC LIMIT 1`,
+                [encuentro_id, usuario_id]
+            );
+
+            const otra = await clienteFacial.query(
+                `SELECT id, foto_selfie
+                 FROM verificaciones_faciales
+                 WHERE encuentro_id = $1
+                   AND usuario_id = $2
+                   AND aprobado = TRUE
+                 ORDER BY id DESC LIMIT 1`,
+                [encuentro_id, otroIdInicial]
+            );
+
+            if (propia.rows.length > 0) {
+                await clienteFacial.query('ROLLBACK');
+
+                return res.status(200).json({
+                    success: true,
+                    estado_cruzado:
+                        otra.rows.length > 0 || demo
+                            ? 'listo_para_verificar'
+                            : 'esperando_al_otro'
+                });
+            }
+
+            // El segundo usuario debe completar la comparación.
+            if (
+                !demo &&
+                otra.rows.length > 0 &&
+                (
+                    !['confirmar', 'rechazar'].includes(decision_cruzada) ||
+                    String(selfie_otro_id) !== String(otra.rows[0].id)
+                )
+            ) {
+                await clienteFacial.query('ROLLBACK');
+
+                return res.status(409).json({
+                    codigo: 'COMPARACION_REQUERIDA',
+                    error: 'Compará la selfie del otro usuario antes de finalizar'
+                });
+            }
+
+            if (
+                !demo &&
+                otra.rows.length === 0 &&
+                decision_cruzada != null
+            ) {
+                await clienteFacial.query('ROLLBACK');
+
+                return res.status(409).json({
+                    error: 'La selfie del otro ya no está disponible'
+                });
+            }
+
+            const selfiesDir = path.join(
+                __dirname,
+                'uploads/selfies'
+            );
+
+            await fs.promises.mkdir(
+                selfiesDir,
+                { recursive: true }
+            );
+
+            const buffer = Buffer.from(
+                selfie_base64.replace(
+                    /^data:image\/\w+;base64,/,
+                    ''
+                ),
+                'base64'
+            );
+
+            const imagen = await sharp(buffer, {
+                limitInputPixels: 16000000
+            })
+                .rotate()
+                .resize({
+                    width: 1280,
+                    height: 1280,
+                    fit: 'inside',
+                    withoutEnlargement: true
+                })
+                .jpeg({ quality: 85 })
+                .toBuffer();
+
+            const filename =
+                `selfie_${encuentro_id}_${require('crypto').randomUUID()}.jpg`;
+
+            archivoSelfie = path.join(
+                selfiesDir,
+                filename
+            );
+
+            await fs.promises.writeFile(
+                archivoSelfie,
+                imagen,
+                { flag: 'wx' }
+            );
+
+            fotoSelfieUrl =
+                `/uploads/selfies/${filename}`;
+
+            result = await clienteFacial.query(
+                `INSERT INTO verificaciones_faciales
+                 (encuentro_id, usuario_id, aprobado,
+                  confianza, foto_selfie, fecha_selfie)
+                 VALUES ($1, $2, TRUE, $3, $4, NOW())
+                 RETURNING *`,
+                [
+                    encuentro_id,
+                    usuario_id,
+                    confianza || 0,
+                    fotoSelfieUrl
+                ]
+            );
+
+            // Registrar conjuntamente la comparación de B.
+            if (!demo && otra.rows.length > 0) {
+                segundoIntegrado = true;
+
+                rechazoIntegrado =
+                    decision_cruzada === 'rechazar';
+
+                await clienteFacial.query(
+                    `INSERT INTO verificaciones_cruzadas
+                     (encuentro_id,
+                      usuario_verifica_id,
+                      usuario_verificado_id)
+                     VALUES ($1, $2, $3), ($1, $3, $2)
+                     ON CONFLICT DO NOTHING`,
+                    [
+                        encuentro_id,
+                        usuario_id,
+                        otroIdInicial
+                    ]
+                );
+
+                const decision = await clienteFacial.query(
+                    `UPDATE verificaciones_cruzadas
+                     SET confirmado = $4,
+                         rechazado = $5,
+                         fecha = NOW()
+                     WHERE encuentro_id = $1
+                       AND usuario_verifica_id = $2
+                       AND usuario_verificado_id = $3
+                     RETURNING encuentro_id`,
+                    [
+                        encuentro_id,
+                        usuario_id,
+                        otroIdInicial,
+                        !rechazoIntegrado,
+                        rechazoIntegrado
+                    ]
+                );
+
+                if (decision.rowCount !== 1) {
+                    throw new Error(
+                        'No se pudo guardar comparación'
+                    );
+                }
+
+                if (rechazoIntegrado) {
+                    await clienteFacial.query(
+                        `UPDATE conversaciones_app
+                         SET chat_bloqueado = TRUE,
+                             cerrado_por_escudo = TRUE
+                         WHERE id = $1`,
+                        [enc.conversacion_id]
+                    );
+
+                    await clienteFacial.query(
+                        `UPDATE llamadas_verificacion_pendientes
+                         SET cancelada = TRUE
+                         WHERE encuentro_id = $1
+                           AND enviada = FALSE`,
+                        [encuentro_id]
+                    );
+
+                    await clienteFacial.query(
+                        `INSERT INTO alertas
+                         (usuario_id, producto_id,
+                          encuentro_id, mensaje, tipo, fecha)
+                         VALUES
+                         ($1, 0, $3, $4, 'trato_cancelado', NOW()),
+                         ($2, 0, $3, $4, 'trato_cancelado', NOW())`,
+                        [
+                            usuario_id,
+                            otroIdInicial,
+                            encuentro_id,
+                            '❌ Se rechazó la verificación de identidad. El trato quedó cancelado.'
+                        ]
+                    );
+                }
+            }
+
+            await clienteFacial.query(
+                `UPDATE encuentros_agendados
+                 SET escudo_verificado = TRUE
+                 WHERE id = $1`,
+                [encuentro_id]
+            );
+
+            await clienteFacial.query('COMMIT');
+
+        } catch (e) {
+            await clienteFacial.query('ROLLBACK')
+                .catch(() => {});
+
+            if (archivoSelfie) {
+                await fs.promises.unlink(archivoSelfie)
+                    .catch(() => {});
+            }
+
+            throw e;
+
+        } finally {
+            clienteFacial.release();
+        }
 
         // 🔥 Registrar y contabilizar tardanza inmediatamente
         if (aprobado === true) {
@@ -17738,6 +17993,13 @@ app.post('/api/encuentro/verificar-facial', verificarTokenFirebase, async (req, 
             }
         }
 
+        if (rechazoIntegrado) {
+            return res.status(201).json({
+                success: true,
+                estado_cruzado: 'identidad_rechazada'
+            });
+        }
+
         // Si el usuario verifica OK, marcar en el encuentro
         if (aprobado === true) {
             await pool.query(
@@ -17777,7 +18039,9 @@ app.post('/api/encuentro/verificar-facial', verificarTokenFirebase, async (req, 
                     req.usuarioAutenticado === UID_REVISOR_SELFIE &&
                     usuario_id === UID_REVISOR_SELFIE &&
                     esParejaDemoGoogle(usuario_id, otroId);
-                const otroSelfieExiste = otroSelfie.rows.length > 0 || esRevisorSelfie;
+                const otroSelfieExiste = demo
+                    ? (otroSelfie.rows.length > 0 || esRevisorSelfie)
+                    : segundoIntegrado;
 
                 if (!otroSelfieExiste) {
                     // El otro NO se ha tomado la selfie → alerta de espera
@@ -17793,7 +18057,9 @@ app.post('/api/encuentro/verificar-facial', verificarTokenFirebase, async (req, 
                     );
                 } else {
                     // El otro YA se la tomó → crear las 2 verificaciones cruzadas y las 2 alertas
-                    estadoCruzado = 'listo_para_verificar';
+                    estadoCruzado = segundoIntegrado
+                        ? 'comparacion_completada'
+                        : 'listo_para_verificar';
 
                     // Insertar las 2 filas (una por cada dirección), con ON CONFLICT para no duplicar
                     await pool.query(
@@ -18263,16 +18529,24 @@ app.get('/api/encuentro/:id/estado', verificarTokenFirebase, async (req, res) =>
             usuariosVerificados.includes(enc.usuario1_id) && 
             usuariosVerificados.includes(enc.usuario2_id);
 
-        // 3. Si ambos están presentes, desbloquear el chat
-        if (ambosPresentes) {
-            await pool.query(
-                `UPDATE conversaciones_app 
-                 SET chat_bloqueado = FALSE 
-                 WHERE id = $1 AND chat_bloqueado = TRUE`,
-                [enc.conversacion_id]
-            );
-            console.log(`>>> 🔓 Chat desbloqueado para conv ${enc.conversacion_id} (ambos presentes)`);
-        }
+        // 🔒 Consultar el estado real del chat sin modificarlo.
+        const estadoChat = await pool.query(
+            `SELECT chat_bloqueado,
+                    cerrado_por_escudo,
+                    cerrado_por_no_presentado
+             FROM conversaciones_app
+             WHERE id = $1`,
+            [enc.conversacion_id]
+        );
+
+        const chat = estadoChat.rows[0];
+
+        const chatDesbloqueado =
+            ambosPresentes &&
+            !!chat &&
+            chat.chat_bloqueado === false &&
+            chat.cerrado_por_escudo !== true &&
+            chat.cerrado_por_no_presentado !== true;
 
         // 4. Devolver estado
         res.json({
@@ -18281,7 +18555,7 @@ app.get('/api/encuentro/:id/estado', verificarTokenFirebase, async (req, res) =>
             usuario1_verificado: usuariosVerificados.includes(enc.usuario1_id),
             usuario2_verificado: usuariosVerificados.includes(enc.usuario2_id),
             ambos_presentes: ambosPresentes,
-            chat_desbloqueado: ambosPresentes,
+            chat_desbloqueado: chatDesbloqueado,
         });
     } catch (error) {
         console.error('Error al consultar estado del encuentro:', error);
@@ -18430,7 +18704,7 @@ app.get('/api/encuentro/:id/selfie/:usuarioId', verificarTokenFirebase, async (r
         }
 
         const selfie = await pool.query(
-            `SELECT foto_selfie FROM verificaciones_faciales
+            `SELECT id, foto_selfie FROM verificaciones_faciales
              WHERE encuentro_id = $1 AND usuario_id = $2 AND aprobado = TRUE
              ORDER BY id DESC LIMIT 1`,
             [id, usuarioId]
@@ -18454,7 +18728,10 @@ app.get('/api/encuentro/:id/selfie/:usuarioId', verificarTokenFirebase, async (r
         if (selfie.rows.length === 0) {
             return res.json({ selfie_url: null });
         }
-        res.json({ selfie_url: selfie.rows[0].foto_selfie });
+        res.json({
+            selfie_url: selfie.rows[0].foto_selfie,
+            selfie_id: selfie.rows[0].id
+        });
     } catch (e) {
         console.error('Error al obtener selfie:', e);
         res.status(500).json({ error: e.message });

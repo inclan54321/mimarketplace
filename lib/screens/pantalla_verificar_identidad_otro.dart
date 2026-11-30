@@ -6,8 +6,13 @@ import 'package:cached_network_image/cached_network_image.dart';
 
 class PantallaVerificarIdentidadOtro extends StatefulWidget {
   final int encuentroId;
+  final bool soloDecision;
 
-  const PantallaVerificarIdentidadOtro({super.key, required this.encuentroId});
+  const PantallaVerificarIdentidadOtro({
+    super.key,
+    required this.encuentroId,
+    this.soloDecision = false,
+  });
 
   @override
   State<PantallaVerificarIdentidadOtro> createState() =>
@@ -23,6 +28,8 @@ class _PantallaVerificarIdentidadOtroState
   String? _error;
   Map<String, dynamic>? _datos;
   String? _selfieUrl;
+  dynamic _selfieId;
+  bool _imagenesListas = false;
   bool _enviando = false;
   bool _yaConfirme = false;
   bool _yaRechace = false;
@@ -63,6 +70,61 @@ class _PantallaVerificarIdentidadOtroState
       if (r2.statusCode == 200) {
         final data2 = jsonDecode(r2.body) as Map<String, dynamic>;
         _selfieUrl = data2['selfie_url'];
+        _selfieId = data2['selfie_id'];
+      }
+
+      if (widget.soloDecision) {
+        final perfil = _datos?['otro_usuario_foto'];
+
+        if (r2.statusCode != 200) {
+          throw Exception(
+            'Error consultando selfie: HTTP ${r2.statusCode}',
+          );
+        }
+
+        if ((_selfieUrl ?? '').isEmpty) {
+          throw Exception(
+            'La selfie del otro usuario no está disponible',
+          );
+        }
+
+        if (_selfieId == null) {
+          throw Exception(
+            'El servidor no devolvió el identificador de la selfie',
+          );
+        }
+
+        if (perfil is! String || perfil.trim().isEmpty) {
+          throw Exception(
+            'El otro usuario no tiene una foto de perfil disponible',
+          );
+        }
+
+        if (!mounted) return;
+
+        bool fallo = false;
+
+        for (final url in [perfil, _selfieUrl!]) {
+          if (!mounted) return;
+
+          await precacheImage(
+            CachedNetworkImageProvider('$_baseUrl$url'),
+            context,
+            onError: (error, stack) {
+              fallo = true;
+            },
+          );
+        }
+
+        if (!mounted) return;
+
+        if (fallo) {
+          throw Exception(
+            'No se pudieron cargar las fotografías',
+          );
+        }
+
+        _imagenesListas = true;
       }
 
       // 🔥 Ver si ya confirmé/rechacé antes
@@ -86,6 +148,17 @@ class _PantallaVerificarIdentidadOtroState
   }
 
   Future<void> _confirmar() async {
+    if (widget.soloDecision) {
+      if (!_imagenesListas || _selfieId == null) return;
+
+      Navigator.pop(context, {
+        'decision_cruzada': 'confirmar',
+        'selfie_otro_id': _selfieId,
+      });
+
+      return;
+    }
+
     setState(() => _enviando = true);
     try {
       final idToken = await FirebaseAuth.instance.currentUser?.getIdToken();
@@ -137,7 +210,18 @@ class _PantallaVerificarIdentidadOtroState
         ],
       ),
     );
-    if (ok != true) return;
+    if (ok != true || !mounted) return;
+
+    if (widget.soloDecision) {
+      if (!_imagenesListas || _selfieId == null) return;
+
+      Navigator.pop(context, {
+        'decision_cruzada': 'rechazar',
+        'selfie_otro_id': _selfieId,
+      });
+
+      return;
+    }
 
     setState(() => _enviando = true);
     try {
@@ -258,7 +342,10 @@ class _PantallaVerificarIdentidadOtroState
               children: [
                 Expanded(
                   child: OutlinedButton.icon(
-                    onPressed: _enviando ? null : _rechazar,
+                    onPressed: _enviando ||
+                            (widget.soloDecision && !_imagenesListas)
+                        ? null
+                        : _rechazar,
                     icon: const Icon(Icons.close, color: Colors.red),
                     label: const Text(
                       'No coincide',
@@ -273,7 +360,10 @@ class _PantallaVerificarIdentidadOtroState
                 const SizedBox(width: 12),
                 Expanded(
                   child: ElevatedButton.icon(
-                    onPressed: _enviando ? null : _confirmar,
+                    onPressed: _enviando ||
+                            (widget.soloDecision && !_imagenesListas)
+                        ? null
+                        : _confirmar,
                     icon: const Icon(Icons.check, color: Colors.white),
                     label: const Text('Sí, es la misma'),
                     style: ElevatedButton.styleFrom(

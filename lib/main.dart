@@ -82,12 +82,7 @@ void main() async {
     debugPrint('>>> ❌ Error inicializando currency_sdk: $e');
   }
 
-  // 🔥 Inicializar SDK de monedas (tipos de cambio)
-  try {
-    await currencyClient.initialize();
-  } catch (e) {
-    debugPrint('>>> Error inicializando currency_sdk: $e');
-  }
+
   
   // 🔥 Inicializar Firebase
   await Firebase.initializeApp();
