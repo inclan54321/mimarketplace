@@ -8249,16 +8249,13 @@ else
                     hayPropuestaPendiente: _propuestaEncuentroPendiente,
                     tratoCerrado: _chatBloqueado && !_encuentroNoPresentado,
                     onCancelarTrato: _mostrarDialogoCancelarTrato,
-                    onCerrarTrato: (!_requiereNuevaPropuesta &&
-                            (_usuarioConfirmoCerrarTrato ||
-                             _esperandoConfirmacionCerrarTrato ||
-                             _esperaCerrarTratoCache))
+                    onCerrarTrato: (_requiereNuevaPropuesta ||
+                            _propuestaEncuentroPendiente ||
+                            _usuarioConfirmoCerrarTrato ||
+                            _esperandoConfirmacionCerrarTrato ||
+                            _esperaCerrarTratoCache)
                         ? null
                         : () {
-                            if (_requiereNuevaPropuesta) {
-                              _mostrarInterfazEncuentro();
-                              return;
-                            }
 
                             setState(() {
                               _mostrarBotonesCerrarTrato = true;

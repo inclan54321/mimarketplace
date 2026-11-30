@@ -15846,13 +15846,17 @@ app.put('/api/encuentro/propuesta/:id/aceptar', verificarTokenFirebase, async (r
             ]
         );
 
-        // 🔥 Si ambos ya cerraron trato, finalizar automáticamente.
-        const cierreAutomatico =
-            await finalizarTratoConEncuentroValido(conversacionId);
+        // Reiniciar las confirmaciones anteriores.
+        // Aceptar una nueva propuesta no cierra el trato.
+        await pool.query(
+            `DELETE FROM mensajes_app
+             WHERE conversacion_id = $1
+               AND texto LIKE '||CERRAR_TRATO||%'`,
+            [conversacionId]
+        );
 
         console.log(
-            '>>> 📅 [PROPUESTA ACEPTADA] Resultado cierre:',
-            cierreAutomatico
+            '>>> 📅 [PROPUESTA ACEPTADA] Chat abierto, esperando nuevo cierre de trato'
         );
 
         // 🔥 EMITIR POR WEBSOCKET
