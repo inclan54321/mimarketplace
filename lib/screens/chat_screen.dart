@@ -148,6 +148,8 @@ class _ChatScreenState extends State<ChatScreen>
   bool _esperaCerrarTratoCache = false;
   bool _requiereNuevaPropuesta = false;
   bool _mostrarAvisoNuevaPropuesta = false;
+  bool _avisoRenovacionEnCurso = false;
+  final Set<String> _avisosRenovacionMostrados = {};
   bool _inputLibreCache = false;
   bool _bloqueoInicialCache = false;
 
@@ -721,7 +723,6 @@ _iaActiva = activoBackend && (yoAcepte || activadoPor == user.uid || esRevisor);
             !_esperandoRespuestaOtro &&
             !_mostrarBotonesCerrarTrato &&
             !_propuestaEncuentroPendiente &&
-            !_requiereNuevaPropuesta &&
             !_consentimientoGrabacionPendiente &&
             (_usuarioConfirmoCerrarTrato ==
                 _otroUsuarioConfirmoCerrarTrato),
@@ -1837,14 +1838,8 @@ void dispose() {
                   _requiereNuevaPropuesta &&
                   data['mostrar_aviso_nueva_propuesta'] == true;
 
-              if (ambos && _requiereNuevaPropuesta) {
-                _usuarioConfirmoCerrarTrato = yoConfirme;
-                _otroUsuarioConfirmoCerrarTrato = otroConfirme;
-                _mostrarBotonesCerrarTrato = false;
-                _mostrarBotonesConfirmar = false;
-                _esperandoConfirmacionCerrarTrato = false;
-                _esperandoRespuestaOtro = false;
-                _cerrarTratoForzado = false;
+              if (_requiereNuevaPropuesta) {
+                _activarRenovacionLocal();
               } else if (ambos) {
                 _usuarioConfirmoCerrarTrato = yoConfirme;
                 _otroUsuarioConfirmoCerrarTrato = otroConfirme;
@@ -1896,6 +1891,16 @@ void dispose() {
                 }
               }
             });
+
+            if (data['renovacion'] is Map) {
+              unawaited(
+                _mostrarAvisoRenovacion(
+                  Map<String, dynamic>.from(
+                    data['renovacion'] as Map,
+                  ),
+                ),
+              );
+            }
 
             await _guardarEstadoBloqueo();
             _debugCartel('ESTADO CERRAR TRATO GUARDADO INMEDIATAMENTE');
@@ -2430,7 +2435,15 @@ Future<void> _obtenerFotoVendedorReal() async {
   }
 
   void _enviarMensaje() async {
-    if (_requiereNuevaPropuesta) return;
+    if (_chatBloqueado ||
+        _propuestaEncuentroPendiente ||
+        _consentimientoGrabacionPendiente ||
+        _esperaCerrarTratoCache ||
+        _esperandoConfirmacionCerrarTrato ||
+        _esperandoRespuestaOtro ||
+        _mostrarBotonesCerrarTrato) {
+      return;
+    }
     if (_controller.text.trim().isEmpty) return;
     if (_conversacionIdActual.isEmpty) return;
 
@@ -2585,7 +2598,7 @@ Future<void> _obtenerFotoVendedorReal() async {
           // 🔥 SI LA IA DETECTA QUE QUIEREN CERRAR EL TRATO
           // 🔥 PERO solo si NO hay que proponer encuentro primero.
           // 🔥 Si hay que proponer encuentro, el modal de cerrar trato se activa DESPUÉS.
-          if (quiereCerrarTrato &&
+          if (!_requiereNuevaPropuesta && quiereCerrarTrato &&
               !_usuarioConfirmoCerrarTrato &&
               !_usuarioDecidioSeguirConversando &&
               !_chatBloqueado &&
@@ -2641,7 +2654,7 @@ Future<void> _obtenerFotoVendedorReal() async {
 
         // 🔥 Si había que proponer encuentro Y ADEMÁS cerrar trato,
         // 🔥 activar el modal de cerrar trato AHORA (después del encuentro).
-        if (quiereCerrarTrato &&
+        if (!_requiereNuevaPropuesta && quiereCerrarTrato &&
             quiereEncuentro &&
             !_usuarioConfirmoCerrarTrato &&
             !_usuarioDecidioSeguirConversando &&
@@ -3326,7 +3339,6 @@ Future<void> _enviarAudio(String audioPath) async {
     if (!_estadoCargado ||
         _chatBloqueado ||
         _propuestaEncuentroPendiente ||
-        _requiereNuevaPropuesta ||
         _consentimientoGrabacionPendiente ||
         _esperaCerrarTratoCache ||
         _esperandoConfirmacionCerrarTrato ||
@@ -5043,7 +5055,141 @@ ListTile(
   }
 
   // 🔥 INTERFAZ DE AGENDAMIENTO DE ENCUENTRO (CON MÚLTIPLES PROPUESTAS)
-  void _mostrarInterfazEncuentro() {
+  void _activarRenovacionLocal() {
+    _requiereNuevaPropuesta = true;
+    _mostrarAvisoNuevaPropuesta = false;
+    _usuarioConfirmoCerrarTrato = false;
+    _otroUsuarioConfirmoCerrarTrato = false;
+    _mostrarBotonesCerrarTrato = false;
+    _mostrarBotonesConfirmar = false;
+    _esperaCerrarTratoCache = false;
+    _esperandoConfirmacionCerrarTrato = false;
+    _esperandoRespuestaOtro = false;
+    _cerrarTratoForzado = false;
+    _yoAbriCerrarTrato = false;
+    _quiereCerrarTrato = false;
+    _usuarioDecidioSeguirConversando = false;
+  }
+
+  Future<void> _mostrarAvisoRenovacion(
+    Map<String, dynamic> renovacion,
+  ) async {
+    final id = renovacion['id'].toString();
+
+    if (!mounted ||
+        _chatBloqueado ||
+        _encuentroNoPresentado ||
+        _escudoOtroRechazo ||
+        _avisoRenovacionEnCurso ||
+        renovacion['aviso_pendiente'] != true ||
+        _avisosRenovacionMostrados.contains(id)) {
+      return;
+    }
+
+    if (ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+
+    _avisoRenovacionEnCurso = true;
+    _avisosRenovacionMostrados.add(id);
+
+    try {
+      final continuar = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) => AlertDialog(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+          ),
+          icon: const Icon(
+            Icons.event_busy,
+            color: Color(0xFF0A5BE0),
+            size: 48,
+          ),
+          title: const Text(
+            'Es necesario un nuevo encuentro',
+            textAlign: TextAlign.center,
+          ),
+          content: const Text(
+            'La fecha del encuentro anteriormente '
+            'aceptado ya pasó o faltan menos de '
+            '15 minutos.\n\n'
+            'Para cerrar el trato deben acordar '
+            'una nueva fecha y hora.',
+            textAlign: TextAlign.center,
+          ),
+          actionsAlignment: MainAxisAlignment.center,
+          actions: [
+            ElevatedButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF0A5BE0),
+                foregroundColor: Colors.white,
+              ),
+              child: const Text('Entendido'),
+            ),
+          ],
+        ),
+      );
+
+      if (!mounted) return;
+
+      // Si ya existe una propuesta, mostrar únicamente
+      // el aviso y dejar las tarjetas normales del chat.
+      if (continuar == true &&
+          renovacion['hay_propuesta'] != true &&
+          !_propuestaEncuentroPendiente) {
+        await _mostrarInterfazEncuentro();
+      }
+
+      // Aquí el usuario ya terminó su interacción.
+      final token =
+          await FirebaseAuth.instance.currentUser?.getIdToken();
+
+      final r = await http.post(
+        Uri.parse(
+          'https://mimarketplace-production.up.railway.app/api/conversaciones/$_conversacionIdActual/renovacion/finalizar',
+        ),
+        headers: {
+          'Content-Type': 'application/json',
+          if (token != null)
+            'Authorization': 'Bearer $token',
+        },
+        body: jsonEncode({
+          'propuesta_id': id,
+        }),
+      );
+
+      if (r.statusCode != 200) {
+        throw Exception('HTTP ${r.statusCode}');
+      }
+
+      if (mounted) {
+        await _cargarMensajes(
+          _conversacionIdActual,
+          forzar: true,
+        );
+      }
+    } catch (e) {
+      debugPrint('>>> Error procesando renovación: $e');
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'No se pudo sincronizar el aviso. '
+              'Volvé a abrir el chat.',
+            ),
+          ),
+        );
+      }
+    } finally {
+      _avisoRenovacionEnCurso = false;
+    }
+  }
+
+  Future<void> _mostrarInterfazEncuentro() async {
+    _interfazEncuentroMostrada = true;
     // 🔥 LISTA TEMPORAL DE PROPUESTAS (máximo 3)
     List<Map<String, dynamic>> propuestasTemporales = [];
     String paso = 'formulario'; // 'formulario' | 'resumen'
@@ -5087,7 +5233,7 @@ ListTile(
     bool cargando = false;
     bool provinciasYaCargadas = true;
 
-    showModalBottomSheet(
+    await showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
@@ -8409,6 +8555,20 @@ else
                                   final requiereNueva =
                                       data['requiere_nueva_propuesta'] == true;
 
+                                  if (data['renovacion'] is Map) {
+                                    setState(_activarRenovacionLocal);
+
+                                    unawaited(_guardarEstadoBloqueo());
+
+                                    await _mostrarAvisoRenovacion(
+                                      Map<String, dynamic>.from(
+                                        data['renovacion'] as Map,
+                                      ),
+                                    );
+
+                                    return;
+                                  }
+
                                   if (requiereNueva) {
                                     setState(() {
                                       _requiereNuevaPropuesta = true;
@@ -9354,65 +9514,29 @@ if (_esSolicitudCalificacion(mensaje['texto'] ?? '')) {
           ),
                 ),
 
-          if (_requiereNuevaPropuesta &&
-              _mostrarAvisoNuevaPropuesta &&
-              !_chatBloqueado &&
-              !_propuestaEncuentroPendiente)
-            Container(
-              width: double.infinity,
-              margin: const EdgeInsets.symmetric(
-                horizontal: 16,
-                vertical: 8,
-              ),
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: Colors.blue.shade50,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(
-                  color: Colors.blue.shade200,
-                ),
-              ),
-              child: Column(
-                children: [
-                  const Icon(
-                    Icons.event_busy,
-                    color: Colors.blue,
-                    size: 30,
-                  ),
-                  const SizedBox(height: 8),
-                  const Text(
-                    'Ambos confirmaron cerrar el trato. Es necesario proponer un nuevo encuentro.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: Colors.blue,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  ElevatedButton.icon(
-                    onPressed: _mostrarInterfazEncuentro,
-                    icon: const Icon(Icons.calendar_month),
-                    label: const Text('Proponer nuevo encuentro'),
-                  ),
-                ],
-              ),
-            ),
 
-          // 🔥 LÍNEA DIVISORIA ENTRE EL CHAT Y EL INPUT
-          Container(
-            height: 1,
-            color: Colors.grey.shade300,
-          ),
+
+
 
          // 🔥 BOTÓN DE CALIFICACIÓN ELIMINADO - AHORA SOLO APARECE EN EL LISTVIEW
               // 🔥 BOTÓN DE CALIFICACIÓN ELIMINADO - AHORA SOLO APARECE EN EL LISTVIEW
          // 🔥 Mostrar el recuadro desde caché sin habilitar el input.
          if (!_chatBloqueado &&
              !_consentimientoGrabacionPendiente &&
-             (_esperaCerrarTratoCache ||
-              _esperandoConfirmacionCerrarTrato ||
-              ((_estadoCargado || _inputLibreCache) &&
- !_propuestaEncuentroPendiente)))
+             (
+               _esperaCerrarTratoCache ||
+               (_usuarioConfirmoCerrarTrato &&
+                !_otroUsuarioConfirmoCerrarTrato &&
+                !_usuarioDecidioSeguirConversando) ||
+               (_esperandoRespuestaOtro &&
+                !_mostrarBotonesConfirmar) ||
+               ((_estadoCargado || _inputLibreCache) &&
+                !_propuestaEncuentroPendiente &&
+                !_esperandoRespuestaOtro &&
+                !_esperandoConfirmacionCerrarTrato &&
+                (!_mostrarBotonesCerrarTrato ||
+                 _usuarioConfirmoCerrarTrato))
+             ))
   SafeArea(
   top: false,
   bottom: true,
@@ -9490,9 +9614,6 @@ if (_esSolicitudCalificacion(mensaje['texto'] ?? '')) {
       // 🔥 INPUT (solo si NO hay botones de cerrar trato ni espera)
       // 🔥 El input se muestra si NO hay modal de decisión pendiente
       if ((_estadoCargado || _inputLibreCache) &&
-          (!_requiereNuevaPropuesta ||
-           _chatBloqueado ||
-           _propuestaEncuentroPendiente) &&
           !_esperaCerrarTratoCache &&
           !_propuestaEncuentroPendiente &&
           ((!_esperandoRespuestaOtro &&
@@ -9561,7 +9682,6 @@ if (_esSolicitudCalificacion(mensaje['texto'] ?? '')) {
 
             if (_chatBloqueado ||
                 _propuestaEncuentroPendiente ||
-                _requiereNuevaPropuesta ||
                 _consentimientoGrabacionPendiente) {
               return;
             }

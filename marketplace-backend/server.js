@@ -9847,6 +9847,24 @@ app.get('/api/conversaciones/:usuario_id', verificarTokenFirebase, async (req, r
              p.categoria AS productoCategoria,
              p.descripcion AS productoDescripcion,
              p.direccion AS productoDireccion,
+             EXISTS (
+                 SELECT 1
+                 FROM renovaciones_encuentro r
+                 WHERE r.conversacion_id = c.id
+                   AND (
+                       r.iniciador = $1
+                       OR r.publicado_en IS NOT NULL
+                   )
+                   AND r.propuesta_vencida_id = (
+                       SELECT pe.id
+                       FROM propuestas_encuentro pe
+                       WHERE pe.conversacion_id = c.id
+                         AND pe.estado IN ('aceptada', 'confirmada')
+                       ORDER BY pe.id DESC
+                       LIMIT 1
+                   )
+                   AND c.chat_bloqueado IS NOT TRUE
+             ) AS renovacion_visible,
              (
                  NOT COALESCE(c.chat_bloqueado, FALSE)
                  AND EXISTS (
@@ -9914,6 +9932,9 @@ app.get('/api/conversaciones/:usuario_id', verificarTokenFirebase, async (req, r
 
             return {
                 ...conversacion,
+                cierre_pendiente_otro: c.renovacion_visible
+                    ? false
+                    : conversacion.cierre_pendiente_otro,
                 fijada: mi_fijada === true
             };
         });
@@ -15563,6 +15584,22 @@ app.post('/api/encuentro/proponer', verificarTokenFirebase, bloquearSiSuspendido
             ]
         );
 
+        // Publicar la renovación cuando la propuesta
+        // ya fue guardada correctamente.
+        try {
+            await finalizarAvisoRenovacion(
+                conversacion_id,
+                usuario_propone_id,
+                null,
+                true
+            );
+        } catch (e) {
+            console.error(
+                'Error publicando renovación:',
+                e.message
+            );
+        }
+
         // 🔥 EXCEPCIÓN REVISOR: si propone el revisor, se auto-acepta
         const UID_REVISOR = 'EZMe6wgaX2W0D7sGUxHowHz5wDA2';
         if (
@@ -16421,6 +16458,257 @@ async function finalizarTratoConEncuentroValido(conversacionId) {
     }
 }
 
+async function leerRenovacionEncuentro(id, uid, cliente = pool) {
+    const r = await cliente.query(`
+        SELECT
+            r.propuesta_vencida_id::text AS id,
+            r.iniciador,
+            r.publicado_en IS NOT NULL AS publicado,
+            NOT ($2 = ANY(r.usuarios_avisados)) AS aviso_pendiente,
+            EXISTS (
+                SELECT 1
+                FROM propuestas_encuentro p
+                WHERE p.conversacion_id = r.conversacion_id
+                  AND p.id > r.propuesta_vencida_id
+                  AND p.estado = 'pendiente'
+            ) AS hay_propuesta
+        FROM renovaciones_encuentro r
+        JOIN conversaciones_app c
+          ON c.id = r.conversacion_id
+        WHERE r.conversacion_id = $1
+          AND $2 IN (c.usuario1_id, c.usuario2_id)
+          AND (
+              r.iniciador = $2
+              OR r.publicado_en IS NOT NULL
+          )
+          AND c.chat_bloqueado IS NOT TRUE
+          AND c.cerrado_por_escudo IS NOT TRUE
+          AND c.cerrado_por_no_presentado IS NOT TRUE
+          AND c.cancelada_por_rechazo_grabacion IS NOT TRUE
+          AND r.propuesta_vencida_id = (
+              SELECT p.id
+              FROM propuestas_encuentro p
+              WHERE p.conversacion_id = $1
+                AND p.estado IN ('aceptada', 'confirmada')
+              ORDER BY p.id DESC
+              LIMIT 1
+          )
+          AND NOT EXISTS (
+              SELECT 1
+              FROM mensajes_app m
+              WHERE m.conversacion_id = $1
+                AND m.texto = '||TRATO_CERRADO||'
+          )
+        LIMIT 1
+    `, [id, uid]);
+
+    return r.rows[0] || null;
+}
+
+async function iniciarRenovacionEncuentro(id, uid) {
+    const cliente = await pool.connect();
+
+    try {
+        await cliente.query('BEGIN');
+
+        const c = await cliente.query(`
+            SELECT *
+            FROM conversaciones_app
+            WHERE id = $1
+              AND $2 IN (usuario1_id, usuario2_id)
+            FOR UPDATE
+        `, [id, uid]);
+
+        const conv = c.rows[0];
+
+        if (!conv ||
+            conv.chat_bloqueado === true ||
+            conv.cerrado_por_escudo === true ||
+            conv.cerrado_por_no_presentado === true ||
+            conv.cancelada_por_rechazo_grabacion === true) {
+            await cliente.query('COMMIT');
+            return null;
+        }
+
+        const p = await cliente.query(`
+            SELECT id,
+                fecha_encuentro <
+                    (clock_timestamp() AT TIME ZONE 'America/Costa_Rica')
+                    + INTERVAL '15 minutes' AS vencida
+            FROM propuestas_encuentro
+            WHERE conversacion_id = $1
+              AND estado IN ('aceptada', 'confirmada')
+            ORDER BY id DESC
+            LIMIT 1
+        `, [id]);
+
+        if (!p.rows[0] || p.rows[0].vencida !== true) {
+            await cliente.query('COMMIT');
+            return null;
+        }
+
+        const cerrado = await cliente.query(`
+            SELECT 1
+            FROM mensajes_app
+            WHERE conversacion_id = $1
+              AND texto = '||TRATO_CERRADO||'
+            LIMIT 1
+        `, [id]);
+
+        if (cerrado.rows.length > 0) {
+            await cliente.query('COMMIT');
+            return null;
+        }
+
+        const propuestaId = p.rows[0].id;
+
+        await cliente.query(`
+            INSERT INTO renovaciones_encuentro
+                (conversacion_id, propuesta_vencida_id, iniciador)
+            VALUES ($1, $2, $3)
+            ON CONFLICT DO NOTHING
+        `, [id, propuestaId, uid]);
+
+        const renovacion =
+            await leerRenovacionEncuentro(id, uid, cliente);
+
+        if (!renovacion) {
+            await cliente.query('COMMIT');
+            return { ocupada: true };
+        }
+
+        // Si el segundo usuario confirma expresamente
+        // después de publicarse la renovación, conservar
+        // también su confirmación.
+        if (renovacion.publicado &&
+            renovacion.iniciador !== uid) {
+            await cliente.query(`
+                INSERT INTO mensajes_app
+                    (conversacion_id, usuario_id, texto, imagen, fecha)
+                SELECT $1, $2, $3, '', NOW()
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM mensajes_app
+                    WHERE conversacion_id = $1
+                      AND texto = $3
+                )
+            `, [id, uid, `||CERRAR_TRATO||${uid}`]);
+        }
+
+        await cliente.query('COMMIT');
+
+        return renovacion;
+
+    } catch (e) {
+        await cliente.query('ROLLBACK');
+        throw e;
+    } finally {
+        cliente.release();
+    }
+}
+
+async function finalizarAvisoRenovacion(
+    id,
+    uid,
+    propuestaId = null,
+    soloIniciador = false
+) {
+    const cliente = await pool.connect();
+    let publicar = false;
+
+    try {
+        await cliente.query('BEGIN');
+
+        await cliente.query(`
+            SELECT id
+            FROM conversaciones_app
+            WHERE id = $1
+              AND $2 IN (usuario1_id, usuario2_id)
+            FOR UPDATE
+        `, [id, uid]);
+
+        const renovacion =
+            await leerRenovacionEncuentro(id, uid, cliente);
+
+        if (!renovacion ||
+            (propuestaId !== null &&
+             String(propuestaId) !== renovacion.id) ||
+            (soloIniciador && renovacion.iniciador !== uid)) {
+            await cliente.query('COMMIT');
+            return;
+        }
+
+        publicar =
+            renovacion.iniciador === uid &&
+            !renovacion.publicado;
+
+        if (publicar) {
+            // Registrar la confirmación que hizo
+            // el iniciador antes de abrir el formulario.
+            await cliente.query(`
+                INSERT INTO mensajes_app
+                    (conversacion_id, usuario_id, texto, imagen, fecha)
+                SELECT $1, $2, $3, '', NOW()
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM mensajes_app
+                    WHERE conversacion_id = $1
+                      AND texto = $3
+                )
+            `, [id, uid, `||CERRAR_TRATO||${uid}`]);
+        }
+
+        await cliente.query(`
+            UPDATE renovaciones_encuentro
+            SET publicado_en = CASE
+                    WHEN iniciador = $3
+                    THEN COALESCE(publicado_en, NOW())
+                    ELSE publicado_en
+                END,
+                usuarios_avisados = CASE
+                    WHEN $3 = ANY(usuarios_avisados)
+                    THEN usuarios_avisados
+                    ELSE array_append(usuarios_avisados, $3)
+                END
+            WHERE conversacion_id = $1
+              AND propuesta_vencida_id = $2
+        `, [id, renovacion.id, uid]);
+
+        await cliente.query('COMMIT');
+
+    } catch (e) {
+        await cliente.query('ROLLBACK');
+        throw e;
+    } finally {
+        cliente.release();
+    }
+
+    if (publicar) {
+        global.broadcast(id, {
+            tipo: 'estado_cambio',
+            estado: 'renovacion_encuentro',
+        });
+    }
+}
+
+app.post('/api/conversaciones/:id/renovacion/finalizar',
+    verificarTokenFirebase,
+    async (req, res) => {
+        try {
+            await finalizarAvisoRenovacion(
+                req.params.id,
+                req.usuarioAutenticado,
+                req.body.propuesta_id
+            );
+
+            res.json({ success: true });
+        } catch (e) {
+            console.error('Error finalizando aviso:', e);
+            res.status(500).json({
+                error: 'No se pudo actualizar el aviso'
+            });
+        }
+    }
+);
+
 app.post('/api/conversaciones/:id/cerrar-trato', verificarTokenFirebase, async (req, res) => {
     try {
         const { id } = req.params;
@@ -16466,6 +16754,24 @@ app.post('/api/conversaciones/:id/cerrar-trato', verificarTokenFirebase, async (
             return res.status(403).json({
                 error: 'No se puede cerrar trato: el encuentro fue cancelado por rechazo de grabación.',
                 codigo: 'ENCUENTRO_BLOQUEADO_POR_RECHAZO_GRABACION',
+            });
+        }
+
+        const renovacion =
+            await iniciarRenovacionEncuentro(id, usuario_id);
+
+        if (renovacion?.ocupada) {
+            return res.status(409).json({
+                error: 'El trato se está actualizando. Intentá nuevamente.'
+            });
+        }
+
+        if (renovacion) {
+            return res.json({
+                success: true,
+                requiere_nueva_propuesta: true,
+                agendado: false,
+                renovacion
             });
         }
 
@@ -16645,6 +16951,12 @@ app.post('/api/conversaciones/:id/cancelar-cierre-trato', verificarTokenFirebase
             [id]
         );
 
+        await pool.query(
+            `DELETE FROM renovaciones_encuentro
+             WHERE conversacion_id = $1`,
+            [id]
+        );
+
         // 🔥 Borrar las confirmaciones de AMBOS usuarios, para que la próxima
         // vez que alguien confirme no cuente la confirmación vieja del otro.
         const borradas = await pool.query(
@@ -16740,6 +17052,22 @@ app.get('/api/conversaciones/:id/cerrar-trato', verificarTokenFirebase, async (r
              LIMIT 1`,
             [id]
         );
+
+        const renovacion =
+            await leerRenovacionEncuentro(
+                id,
+                req.usuarioAutenticado
+            );
+
+        if (renovacion) {
+            return res.json({
+                ambos_confirmaron: usuarios.length >= 2,
+                usuarios,
+                requiere_nueva_propuesta: true,
+                mostrar_aviso_nueva_propuesta: false,
+                renovacion
+            });
+        }
 
         const requiereNuevaPropuesta =
             usuarios.includes(convData.usuario1_id) &&

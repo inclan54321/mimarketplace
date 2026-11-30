@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'l10n/generated/app_localizations.dart';
 import 'package:flutter/services.dart';
-import 'dart:ui'; // 🔥 BackdropFilter + ImageFilter para efecto cristal
+
 import 'package:firebase_core/firebase_core.dart';
 // 👈 Agregar para usar kDebugMode
 import 'services/notification_service.dart';
@@ -400,6 +400,7 @@ class MainScreen extends StatefulWidget {
 
 class _MainScreenState extends State<MainScreen> {
   late int _selectedIndex;
+  final Set<int> _pestanasVisitadas = {};
   bool _hayAlertasNuevas = false; // 🔥 NUEVO
   bool _hayMensajesNuevos = false; // 🔥 NUEVO
 
@@ -407,6 +408,7 @@ class _MainScreenState extends State<MainScreen> {
   void initState() {
     super.initState();
     _selectedIndex = widget.initialIndex;
+    _pestanasVisitadas.add(_selectedIndex);
     _verificarAlertasNuevas();
     _verificarMensajesNuevos();
     _escucharNotificaciones();
@@ -503,7 +505,10 @@ class _MainScreenState extends State<MainScreen> {
   ];
 
   void _onItemTapped(int index) {
+    if (_selectedIndex == index) return;
+
     setState(() {
+      _pestanasVisitadas.add(index);
       _selectedIndex = index;
       if (index == 1) {
         _hayAlertasNuevas = false;
@@ -515,11 +520,26 @@ class _MainScreenState extends State<MainScreen> {
     });
   }
 
+  Widget _buildPestanas() {
+    return IndexedStack(
+      index: _selectedIndex,
+      children: List.generate(
+        _widgetOptions.length,
+        (index) => _pestanasVisitadas.contains(index)
+            ? TickerMode(
+                enabled: index == _selectedIndex,
+                child: _widgetOptions[index],
+              )
+            : const SizedBox.shrink(),
+      ),
+    );
+  }
+
   // 🎨 Colores según la pestaña activa
   Color _getBackgroundColor() {
     switch (_selectedIndex) {
-      case 1: // Avisos → transparente (el blur lo pone el Stack)
-        return Colors.transparent;
+      case 1: // Avisos
+        return Colors.white;
       case 2: // Vender
         return const Color(0xFF1A0B2E); // Morado oscuro
       case 3: // Mensajes
@@ -531,8 +551,7 @@ class _MainScreenState extends State<MainScreen> {
     }
   }
 
-  // 🔥 ¿Estamos en la pestaña de Avisos? (para aplicar cristal)
-  bool get _esTabAvisos => _selectedIndex == 1;
+
 
   Color _getSelectedColor() {
     switch (_selectedIndex) {
@@ -656,45 +675,9 @@ class _MainScreenState extends State<MainScreen> {
       ],
     );
 
-    // 🔥 En Avisos, envolvemos con blur + tinte de cristal
-    if (!_esTabAvisos) {
-      return Scaffold(
-        body: _widgetOptions[_selectedIndex],
-        bottomNavigationBar: barra,
-      );
-    }
-
-    // 🔥 EFECTO CRISTAL (glassmorphism)
     return Scaffold(
-      extendBody: true, // 🔥 deja que el contenido pase por debajo
-      body: _widgetOptions[_selectedIndex],
-      bottomNavigationBar: ClipRRect(
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-          child: Container(
-            decoration: BoxDecoration(
-              // 🔥 tinte blanco translúcido encima del blur
-              color: Colors.white.withValues(alpha: 0.15),
-              // 🔥 línea superior tipo "borde de vidrio"
-              border: Border(
-                top: BorderSide(
-                  color: Colors.white.withValues(alpha: 0.35),
-                  width: 1.2,
-                ),
-              ),
-              // 🔥 sombra suave hacia arriba
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.15),
-                  blurRadius: 20,
-                  offset: const Offset(0, -4),
-                ),
-              ],
-            ),
-            child: barra,
-          ),
-        ),
-      ),
+      body: _buildPestanas(),
+      bottomNavigationBar: barra,
     );
   }
 }
