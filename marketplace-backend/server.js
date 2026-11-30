@@ -15516,13 +15516,25 @@ app.put('/api/encuentro/propuesta/:id/aceptar', verificarTokenFirebase, async (r
             });
         }
 
-        // 2. Aceptar esta propuesta
+        // 2. Aceptar únicamente propuestas con tiempo suficiente.
         const result = await pool.query(
-            `UPDATE propuestas_encuentro 
+            `UPDATE propuestas_encuentro
              SET estado = 'aceptada', fecha_actualizacion = NOW()
-             WHERE id = $1 RETURNING *`,
+             WHERE id = $1
+               AND estado = 'pendiente'
+               AND fecha_encuentro >=
+                   (clock_timestamp() AT TIME ZONE 'America/Costa_Rica')
+                   + INTERVAL '15 minutes'
+             RETURNING *`,
             [id]
         );
+
+        if (result.rows.length === 0) {
+            return res.status(409).json({
+                error: 'La propuesta ya no tiene 15 minutos de anticipación. Debés elegir otro horario.',
+                codigo: 'PROPUESTA_VENCIDA'
+            });
+        }
 
         // 3. Rechazar TODAS las otras propuestas pendientes de la misma conversación
         const rechazadas = await pool.query(
@@ -15547,6 +15559,15 @@ app.put('/api/encuentro/propuesta/:id/aceptar', verificarTokenFirebase, async (r
                 `||ENCUENTRO_ACEPTADO||${id}`,
                 ''
             ]
+        );
+
+        // 🔥 Si ambos ya cerraron trato, finalizar automáticamente.
+        const cierreAutomatico =
+            await finalizarTratoConEncuentroValido(conversacionId);
+
+        console.log(
+            '>>> 📅 [PROPUESTA ACEPTADA] Resultado cierre:',
+            cierreAutomatico
         );
 
         // 🔥 EMITIR POR WEBSOCKET
@@ -15929,6 +15950,229 @@ app.get('/api/conversaciones/:id/seguir-conversando', verificarTokenFirebase, as
 // ============================================================
 
 // POST - Marcar que un usuario confirma cerrar el trato
+// ============================================================
+// 🔥 FINALIZAR TRATO SOLAMENTE CON UN ENCUENTRO VÁLIDO
+// ============================================================
+async function finalizarTratoConEncuentroValido(conversacionId) {
+    const cliente = await pool.connect();
+
+    try {
+        await cliente.query('BEGIN');
+
+        const convResult = await cliente.query(
+            `SELECT *
+             FROM conversaciones_app
+             WHERE id = $1
+             FOR UPDATE`,
+            [conversacionId]
+        );
+
+        const conv = convResult.rows[0];
+
+        if (
+            !conv ||
+            conv.cancelada_por_rechazo_grabacion === true ||
+            conv.cerrado_por_escudo === true ||
+            conv.cerrado_por_no_presentado === true
+        ) {
+            await cliente.query('ROLLBACK');
+            return { agendado: false, requiere_nueva_propuesta: false };
+        }
+
+        // 🔥 Comprobar que AMBOS participantes confirmaron.
+        const confirmaciones = await cliente.query(
+            `SELECT DISTINCT usuario_id
+             FROM mensajes_app
+             WHERE conversacion_id = $1
+               AND usuario_id IN ($2, $3)
+               AND texto = '||CERRAR_TRATO||' || usuario_id`,
+            [
+                conversacionId,
+                conv.usuario1_id,
+                conv.usuario2_id
+            ]
+        );
+
+        if (confirmaciones.rows.length < 2) {
+            await cliente.query('COMMIT');
+            return { agendado: false, requiere_nueva_propuesta: false };
+        }
+
+        // 🔥 Evitar finalizar dos veces el mismo trato.
+        const finalExistente = await cliente.query(
+            `SELECT id FROM mensajes_app
+             WHERE conversacion_id = $1
+               AND texto = '||TRATO_CERRADO||'
+             LIMIT 1`,
+            [conversacionId]
+        );
+
+        if (finalExistente.rows.length > 0) {
+            await cliente.query('COMMIT');
+            return { agendado: true, requiere_nueva_propuesta: false };
+        }
+
+        // 🔥 Obtener la última propuesta aceptada.
+        const propuestaResult = await cliente.query(
+            `SELECT *
+             FROM propuestas_encuentro
+             WHERE conversacion_id = $1
+               AND estado IN ('aceptada', 'confirmada')
+             ORDER BY id DESC
+             LIMIT 1
+             FOR UPDATE`,
+            [conversacionId]
+        );
+
+        const propuesta = propuestaResult.rows[0];
+
+        if (!propuesta) {
+            await cliente.query('COMMIT');
+            return { agendado: false, requiere_nueva_propuesta: true };
+        }
+
+        // 🔥 Crear el encuentro ÚNICAMENTE si faltan al menos 15 minutos.
+        const insertResult = await cliente.query(
+            `INSERT INTO encuentros_agendados (
+                conversacion_id,
+                usuario1_id,
+                usuario2_id,
+                fecha_encuentro,
+                lugar_nombre,
+                lugar_lat,
+                lugar_lng,
+                estado,
+                escudo_verificado
+             )
+             SELECT
+                $1, $2, $3,
+                p.fecha_encuentro,
+                COALESCE(p.lugar_nombre, ''),
+                p.lugar_lat,
+                p.lugar_lng,
+                'agendado',
+                FALSE
+             FROM propuestas_encuentro p
+             WHERE p.id = $4
+               AND p.fecha_encuentro >=
+                   (clock_timestamp() AT TIME ZONE 'America/Costa_Rica')
+                   + INTERVAL '15 minutes'
+             RETURNING *`,
+            [
+                conversacionId,
+                conv.usuario1_id,
+                conv.usuario2_id,
+                propuesta.id
+            ]
+        );
+
+        if (insertResult.rows.length === 0) {
+            await cliente.query('COMMIT');
+
+            console.log(
+                `>>> ⏰ [CERRAR TRATO] Propuesta vencida o con menos de 15 minutos. Conv=${conversacionId}`
+            );
+
+            return {
+                agendado: false,
+                requiere_nueva_propuesta: true
+            };
+        }
+
+        const encuentro = insertResult.rows[0];
+
+        // 🔥 Solo AHORA cerrar el trato.
+        await cliente.query(
+            `INSERT INTO mensajes_app
+                (conversacion_id, usuario_id, texto, imagen, fecha)
+             VALUES ($1, 'SYSTEM', '||TRATO_CERRADO||', '', NOW())`,
+            [conversacionId]
+        );
+
+        // 🔥 Bloquear el chat solo si el encuentro fue creado.
+        await cliente.query(
+            `UPDATE conversaciones_app
+             SET chat_bloqueado = TRUE
+             WHERE id = $1`,
+            [conversacionId]
+        );
+
+        let fechaTxt;
+
+        if (propuesta.fecha_encuentro instanceof Date) {
+            const d = propuesta.fecha_encuentro;
+            const p = n => String(n).padStart(2, '0');
+
+            fechaTxt =
+                `${p(d.getUTCDate())}/${p(d.getUTCMonth() + 1)}/${d.getUTCFullYear()} ` +
+                `${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`;
+        } else {
+            fechaTxt = String(propuesta.fecha_encuentro)
+                .replace('T', ' ')
+                .substring(0, 16);
+        }
+
+        const ubicacion = [
+            propuesta.lugar_nombre,
+            propuesta.distrito,
+            propuesta.canton,
+            propuesta.provincia
+        ].filter(Boolean).join(', ');
+
+        const mensajeAlerta =
+            `🤝 Trato cerrado. Encuentro confirmado.\n` +
+            `📍 ${ubicacion}\n` +
+            `🕐 ${fechaTxt}\n\n` +
+            `⚠️ No llegues tarde.\n` +
+            `🔒 Se pedirá reconocimiento facial.\n` +
+            `📍 Se activará el GPS el día del encuentro.\n` +
+            `💬 El chat queda bloqueado hasta que se vean.`;
+
+        await cliente.query(
+            `INSERT INTO alertas (
+                usuario_id, producto_id, encuentro_id,
+                mensaje, tipo, fecha
+             )
+             VALUES
+                ($1, 0, $3, $4, 'encuentro', NOW()),
+                ($2, 0, $3, $4, 'encuentro', NOW())`,
+            [
+                conv.usuario1_id,
+                conv.usuario2_id,
+                encuentro.id,
+                mensajeAlerta
+            ]
+        );
+
+        await cliente.query('COMMIT');
+
+        console.log(
+            `>>> ✅ [CERRAR TRATO] Encuentro válido agendado: ${encuentro.id}`
+        );
+
+        global.broadcast(conversacionId, {
+            tipo: 'estado_cambio',
+            estado: 'cerrar_trato'
+        });
+
+        return {
+            agendado: true,
+            requiere_nueva_propuesta: false,
+            encuentro_id: encuentro.id
+        };
+
+    } catch (error) {
+        await cliente.query('ROLLBACK');
+        console.error(
+            '>>> ❌ [CERRAR TRATO] Error finalizando:',
+            error.message
+        );
+        throw error;
+    } finally {
+        cliente.release();
+    }
+}
+
 app.post('/api/conversaciones/:id/cerrar-trato', verificarTokenFirebase, async (req, res) => {
     try {
         const { id } = req.params;
@@ -15947,6 +16191,20 @@ app.post('/api/conversaciones/:id/cerrar-trato', verificarTokenFirebase, async (
             return res.status(403).json({
                 error: 'No autorizado para cerrar trato con este usuario_id',
                 codigo: 'UID_NO_COINCIDE'
+            });
+        }
+
+        const participanteCerrar = await pool.query(
+            `SELECT id
+             FROM conversaciones_app
+             WHERE id = $1
+               AND (usuario1_id = $2 OR usuario2_id = $2)`,
+            [id, req.usuarioAutenticado]
+        );
+
+        if (participanteCerrar.rows.length === 0) {
+            return res.status(403).json({
+                error: 'No perteneces a esta conversación'
             });
         }
 
@@ -16088,138 +16346,20 @@ app.post('/api/conversaciones/:id/cerrar-trato', verificarTokenFirebase, async (
 
         console.log(`>>> 🟢 Cerrar trato: conv=${id}, user=${usuario_id}, total=${usuarios.length}, ambos=${ambos}`);
 
-        // 🔥 SI AMBOS CONFIRMARON, INSERTAR MENSAJE FINAL Y CREAR ENCUENTRO AGENDADO
-        if (ambos) {
-            const yaExisteFinal = await pool.query(
-                `SELECT id FROM mensajes_app 
-                 WHERE conversacion_id = $1 
-                   AND texto = '||TRATO_CERRADO||'
-                 LIMIT 1`,
-                [id]
-            );
-            if (yaExisteFinal.rows.length === 0) {
-                await pool.query(
-                    `INSERT INTO mensajes_app (conversacion_id, usuario_id, texto, imagen, fecha) 
-                     VALUES ($1, 'SYSTEM', '||TRATO_CERRADO||', '', NOW())`,
-                    [id]
-                );
-                console.log(`>>> ✅ Trato CERRADO en conv ${id}`);
-
-                // 🔥 AHORA SÍ: BLOQUEAR EL CHAT (solo cuando ambos confirmaron)
-                await pool.query(
-                    `UPDATE conversaciones_app 
-                     SET chat_bloqueado = TRUE 
-                     WHERE id = $1`,
-                    [id]
-                );
-                console.log(`>>> 🔒 Chat bloqueado en conv ${id} (ambos confirmaron trato)`);
-
-                // 🔥 ALERTA PARA LOS DOS: trato cerrado
-                try {
-                    const propAlerta = await pool.query(
-                        `SELECT * FROM propuestas_encuentro 
-                         WHERE conversacion_id = $1 AND estado = 'aceptada'
-                         ORDER BY id DESC LIMIT 1`,
-                        [id]
-                    );
-                    const convAlerta = await pool.query(
-                        'SELECT usuario1_id, usuario2_id FROM conversaciones_app WHERE id = $1',
-                        [id]
-                    );
-                    const p = propAlerta.rows[0];
-                    const c = convAlerta.rows[0];
-
-                    // 🔥 Buscar el encuentro agendado para tener el encuentro_id
-                    const encAlerta = await pool.query(
-                        `SELECT id FROM encuentros_agendados 
-                         WHERE conversacion_id = $1 ORDER BY id DESC LIMIT 1`,
-                        [id]
-                    );
-                    const encuentroId = encAlerta.rows[0]?.id ?? 0;
-
-                    if (p && c) {
-                        let fechaTxt;
-                        if (p.fecha_encuentro instanceof Date) {
-                            const d = p.fecha_encuentro;
-                            const pp = n => String(n).padStart(2, '0');
-                            fechaTxt = `${pp(d.getUTCDate())}/${pp(d.getUTCMonth() + 1)}/${d.getUTCFullYear()} ${pp(d.getUTCHours())}:${pp(d.getUTCMinutes())}`;
-                        } else {
-                            fechaTxt = String(p.fecha_encuentro).replace('T', ' ').substring(0, 16);
-                        }
-                        const ubicacion = [p.lugar_nombre, p.distrito, p.canton, p.provincia]
-                            .filter(x => x && x !== '')
-                            .join(', ');
-                        const mensajeAlerta = `🤝 Trato cerrado. Encuentro confirmado.\n📍 ${ubicacion}\n🕐 ${fechaTxt}\n\n⚠️ No llegues tarde.\n🔒 Se pedirá reconocimiento facial.\n📍 Se activará el GPS el día del encuentro.\n💬 El chat queda bloqueado hasta que se vean.`;
-
-                        await pool.query(
-                            `INSERT INTO alertas (usuario_id, producto_id, encuentro_id, mensaje, tipo, fecha) 
-                             VALUES ($1, 0, $4, $3, 'encuentro', NOW()), ($2, 0, $4, $3, 'encuentro', NOW())`,
-                            [c.usuario1_id, c.usuario2_id, mensajeAlerta, encuentroId]
-                        );
-                        console.log(`>>> 📥 Alertas de trato cerrado insertadas para conv ${id} (encuentro ${encuentroId})`);
-                    }
-                } catch (e) {
-                    console.error('>>> ❌ Error al crear alerta de trato cerrado:', e.message);
-                }
-            }
-
-            // 🔥 BUSCAR LA PROPUESTA ACEPTADA Y CREAR ENCUENTRO AGENDADO
-            const propuestaResult = await pool.query(
-                `SELECT * FROM propuestas_encuentro 
-                 WHERE conversacion_id = $1 AND estado = 'aceptada'
-                 ORDER BY id DESC LIMIT 1`,
-                [id]
-            );
-
-            if (propuestaResult.rows.length > 0) {
-                const propuesta = propuestaResult.rows[0];
-
-                // Obtener los dos usuarios
-                const convResult = await pool.query(
-                    'SELECT usuario1_id, usuario2_id FROM conversaciones_app WHERE id = $1',
-                    [id]
-                );
-                const conv = convResult.rows[0];
-
-                // Verificar si ya existe el encuentro agendado
-                const yaAgendado = await pool.query(
-                    `SELECT id FROM encuentros_agendados 
-                     WHERE conversacion_id = $1 AND fecha_encuentro = $2`,
-                    [id, propuesta.fecha_encuentro]
-                );
-
-                if (yaAgendado.rows.length === 0) {
-                    const insertResult = await pool.query(
-                        `INSERT INTO encuentros_agendados 
-                         (conversacion_id, usuario1_id, usuario2_id, fecha_encuentro, 
-                          lugar_nombre, lugar_lat, lugar_lng, estado, escudo_verificado)
-                         VALUES ($1, $2, $3, $4, $5, $6, $7, 'agendado', false)
-                         RETURNING *`,
-                        [
-                            id,
-                            conv.usuario1_id,
-                            conv.usuario2_id,
-                            propuesta.fecha_encuentro,
-                            propuesta.lugar_nombre || '',
-                            propuesta.lugar_lat || null,
-                            propuesta.lugar_lng || null,
-                        ]
-                    );
-                    console.log(`>>> 📅 Encuentro agendado creado: ${insertResult.rows[0].id}`);
-
-
-                } else {
-                    console.log(`>>> 📅 Encuentro ya agendado: ${yaAgendado.rows[0].id}`);
-                }
-            } else {
-                console.log(`>>> ⚠️ No hay propuesta aceptada para conv ${id}`);
-            }
-        }
+          const cierre = ambos
+            ? await finalizarTratoConEncuentroValido(id)
+            : {
+                agendado: false,
+                requiere_nueva_propuesta: false
+            };
 
         res.json({
             success: true,
             ambos_confirmaron: ambos,
             usuarios: usuarios,
+            agendado: cierre.agendado,
+            requiere_nueva_propuesta: cierre.requiere_nueva_propuesta,
+            encuentro_id: cierre.encuentro_id ?? null
         });
     } catch (error) {
         console.error('Error al cerrar trato:', error);
@@ -16344,10 +16484,25 @@ app.get('/api/conversaciones/:id/cerrar-trato', verificarTokenFirebase, async (r
         );
 
         const usuarios = result.rows.map(r => r.usuario_id);
-        console.log(`>>> 🟢 GET cerrar-trato conv=${id}: usuarios=${JSON.stringify(usuarios)}`);
+        const tratoFinalizado = await pool.query(
+            `SELECT id FROM mensajes_app
+             WHERE conversacion_id = $1
+               AND texto = '||TRATO_CERRADO||'
+             LIMIT 1`,
+            [id]
+        );
+
+        const requiereNuevaPropuesta =
+            usuarios.includes(convData.usuario1_id) &&
+            usuarios.includes(convData.usuario2_id) &&
+            tratoFinalizado.rows.length === 0;
+
+        console.log(`>>> 🟢 GET cerrar-trato conv=${id}: usuarios=${JSON.stringify(usuarios)}, requiereNuevaPropuesta=${requiereNuevaPropuesta}`);
+
         res.json({
             ambos_confirmaron: usuarios.length >= 2,
             usuarios: usuarios,
+            requiere_nueva_propuesta: requiereNuevaPropuesta
         });
     } catch (error) {
         console.error('Error al consultar cerrar trato:', error);

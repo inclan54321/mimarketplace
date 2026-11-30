@@ -138,6 +138,33 @@ class _ChatScreenState extends State<ChatScreen>
   bool _usuarioConfirmoCerrarTrato = false; // 🔥 NUEVO
   bool _otroUsuarioConfirmoCerrarTrato = false; // 🔥 NUEVO
   bool _esperandoConfirmacionCerrarTrato = false; // 🔥 NUEVO
+  bool _esperaCerrarTratoCache = false;
+  bool _requiereNuevaPropuesta = false;
+
+  final Stopwatch _relojDebugCartel = Stopwatch()..start();
+  String _ultimoDebugBuild = '';
+
+  void _debugCartel(String evento) {
+    print(
+      '>>> [DEBUG CELESTE] '
+      '${_relojDebugCartel.elapsedMilliseconds}ms | '
+      'instancia=${identityHashCode(this)} | '
+      'conv=${widget.conversacionId} | '
+      '$evento | '
+      'cache=$_esperaCerrarTratoCache | '
+      'cargado=$_estadoCargado | '
+      'yo=$_usuarioConfirmoCerrarTrato | '
+      'otro=$_otroUsuarioConfirmoCerrarTrato | '
+      'esperando=$_esperandoConfirmacionCerrarTrato | '
+      'esperandoOtro=$_esperandoRespuestaOtro | '
+      'seguir=$_usuarioDecidioSeguirConversando | '
+      'bloqueado=$_chatBloqueado | '
+      'propuesta=$_propuestaEncuentroPendiente | '
+      'consentimiento=$_consentimientoGrabacionPendiente | '
+      'loading=$_isLoading'
+    );
+  }
+  late final Future<void> _restauracionBloqueoInicial;
   bool _estadoCargado = false; // 🔥 El input no se muestra hasta conocer el estado de bloqueo
   bool _cerrarTratoForzado = false; // 🔥 Modal de cerrar trato abierto por el escudo o por el otro usuario (la IA no lo apaga)
   bool _yoAbriCerrarTrato = false;  // 🔥 true SOLO si YO pulsé "Cerrar trato" en el menú del escudo
@@ -561,9 +588,22 @@ _iaActiva = activoBackend && (yoAcepte || activadoPor == user.uid || esRevisor);
 
   // 🔥 GUARDAR ESTADO DE BLOQUEO (para restaurarlo al instante al volver a entrar)
   Future<void> _guardarEstadoBloqueo() async {
+    _debugCartel('GUARDAR CACHE - INICIO');
+    print('>>> [DEBUG CELESTE] Origen guardado: '
+        '${StackTrace.current.toString().split('\n').take(4).join(' | ')}');
     try {
-      if (_conversacionIdActual.isEmpty) return;
+      if (!mounted || _conversacionIdActual.isEmpty) {
+        _debugCartel('GUARDADO CANCELADO - CHAT CERRADO');
+        return;
+      }
+
       final prefs = await SharedPreferences.getInstance();
+
+      if (!mounted) {
+        _debugCartel('GUARDADO CANCELADO - CHAT CERRADO DURANTE ESPERA');
+        return;
+      }
+
       final uid = FirebaseAuth.instance.currentUser?.uid ?? '';
       final k = 'estado_bloqueo_${uid}_$_conversacionIdActual';
       await prefs.setString(k, jsonEncode({
@@ -578,6 +618,7 @@ _iaActiva = activoBackend && (yoAcepte || activadoPor == user.uid || esRevisor);
         'mostrarBotonesCerrarTrato': _mostrarBotonesCerrarTrato,
         'noPresentado': _encuentroNoPresentado,
       }));
+      _debugCartel('GUARDAR CACHE - FIN');
     } catch (e) {
       print('Error al guardar estado de bloqueo: $e');
     }
@@ -603,17 +644,31 @@ _iaActiva = activoBackend && (yoAcepte || activadoPor == user.uid || esRevisor);
 
   // 🔥 RESTAURAR ESTADO DE BLOQUEO (instantáneo, antes de consultar al servidor)
   Future<void> _restaurarEstadoBloqueo() async {
+    _debugCartel('RESTAURAR CACHE - INICIO');
     try {
       final prefs = await SharedPreferences.getInstance();
       final uid = FirebaseAuth.instance.currentUser?.uid ?? '';
       final raw = prefs.getString('estado_bloqueo_${uid}_${widget.conversacionId}');
+
+      _debugCartel('RESTAURAR CACHE - LECTURA');
+      print('>>> [DEBUG CELESTE] Contenido cache: $raw');
+
       if (raw == null || !mounted) return;
       final m = jsonDecode(raw) as Map<String, dynamic>;
       setState(() {
         _chatBloqueado = m['chatBloqueado'] == true;
         _mostrarBotonesConfirmar = m['mostrarBotonesConfirmar'] == true;
-        // 🔥 NO restaurar "esperandoConfirmacion" ni "esperandoRespuestaOtro" del caché.
-        // 🔥 Esos estados los determina la BD en _cargarMensajes.
+
+        // 🔥 Recuperar inmediatamente el cartel celeste desde la caché.
+        _esperaCerrarTratoCache =
+            m['usuarioConfirmo'] == true &&
+            m['otroConfirmo'] != true &&
+            m['esperandoConfirmacion'] == true &&
+            m['chatBloqueado'] != true;
+
+        print('>>> 💾 Cartel de espera recuperado: $_esperaCerrarTratoCache');
+
+
         _esperandoConfirmacionCerrarTrato = false;
         _esperandoRespuestaOtro = false;
         // 🔥 NO restaurar las confirmaciones del caché.
@@ -634,6 +689,8 @@ _iaActiva = activoBackend && (yoAcepte || activadoPor == user.uid || esRevisor);
         // 🔥 Esperar la confirmación del servidor antes de habilitar el input.
         _estadoCargado = false;
       });
+
+      _debugCartel('RESTAURAR CACHE - FIN');
     } catch (e) {
       print('Error al restaurar estado de bloqueo: $e');
     }
@@ -879,7 +936,7 @@ void initState() {
     }
   });
   _restaurarEstadoEscudo();
-  _restaurarEstadoBloqueo();
+  _restauracionBloqueoInicial = _restaurarEstadoBloqueo();
   _cargarEstadoEscudo(); // 🔥 CRÍTICO: llena _escudoActivadoPor y dispara el modal
 
   // 🔥 Al abrir el chat, consultar si la ventana de grabación ya se cerró.
@@ -890,7 +947,6 @@ void initState() {
       await _verificarConsentimientoGrabacion();
     }
   });
-  _cargarPropuestasDesdeCache(); // 🔥 propuestas cerradas inmediatas desde caché local
   _obtenerOCrearConversacion();
   _marcarComoLeida(); // 🔥 NUEVO
   _obtenerFotoVendedorReal();
@@ -1134,6 +1190,9 @@ void dispose() {
     bool esMensajeNuevo = false,
     bool forzar = false,
   }) async {
+  await _restauracionBloqueoInicial;
+  if (!mounted) return;
+
   if (conversacionId.isEmpty) {
     setState(() => _isLoading = false);
     return;
@@ -1148,8 +1207,28 @@ void dispose() {
     return;
   }
 
-  // 🔥 PRIMERO: cargar el estado del escudo para que _escudoActivadoPor
-  // 🔥 tenga valor antes de evaluar la condición del modal.
+  // 🔥 Cargar propuestas y mensajes locales antes de consultar Railway.
+  if (esPrimeraCarga) {
+    await _cargarPropuestasDesdeCache();
+
+    final cacheados =
+        await _cargarMensajesDesdeCache(conversacionId);
+
+    if (!mounted) return;
+
+    if (cacheados.isNotEmpty && _mensajes.isEmpty) {
+      setState(() {
+        _mensajes.addAll(cacheados);
+        _isLoading = false;
+      });
+
+      print('>>> ⚡ [CACHE CHAT] '
+          '${cacheados.length} mensajes y '
+          '${_cachePropuestas.length} propuestas recuperadas');
+    }
+  }
+
+  // 🔥 Sincronizar posteriormente con el servidor.
   await _cargarEstadoEscudo();
 
   // 🔥 PRIMERO: consultar el estado de bloqueo y la verificación del encuentro.
@@ -1251,18 +1330,7 @@ void dispose() {
     });
   }
 
-  // 🔥 1. MOSTRAR CACHÉ INMEDIATAMENTE (si es la primera vez)
-  if (_mensajes.isEmpty) {
-    final cacheados = await _cargarMensajesDesdeCache(conversacionId);
-    if (cacheados.isNotEmpty && mounted) {
-      setState(() {
-        _mensajes.clear();
-        _mensajes.addAll(cacheados);
-        _isLoading = false;
-      });
-      print('>>> 💾 Cargados ${cacheados.length} mensajes desde caché');
-    }
-  }
+
 
   try {
     final idToken = await FirebaseAuth.instance.currentUser?.getIdToken();
@@ -1346,6 +1414,7 @@ void dispose() {
       // 🔥 CONSULTAR SI ALGUIEN QUIERE CERRAR EL TRATO
       // 🔥 REGLA NUEVA: si el OTRO confirmó, a mí me aparece el recuadro para decidir
       try {
+        _debugCartel('CONSULTA CERRAR TRATO - INICIO');
         final idTokenCerrar = await FirebaseAuth.instance.currentUser?.getIdToken();
         final r = await http.get(
           Uri.parse('https://mimarketplace-production.up.railway.app/api/conversaciones/$_conversacionIdActual/cerrar-trato'),
@@ -1362,9 +1431,26 @@ void dispose() {
 
           print('>>> 🟢 CERRAR TRATO (DB): ambos=$ambos, yoConfirme=$yoConfirme, otroConfirme=$otroConfirme');
 
+          _debugCartel(
+            'RESPUESTA BD: ambos=$ambos yo=$yoConfirme otro=$otroConfirme'
+          );
+
           if (mounted) {
             setState(() {
-              if (ambos) {
+              _esperaCerrarTratoCache = false;
+
+              _requiereNuevaPropuesta =
+                  data['requiere_nueva_propuesta'] == true;
+
+              if (ambos && _requiereNuevaPropuesta) {
+                _usuarioConfirmoCerrarTrato = yoConfirme;
+                _otroUsuarioConfirmoCerrarTrato = otroConfirme;
+                _mostrarBotonesCerrarTrato = false;
+                _mostrarBotonesConfirmar = false;
+                _esperandoConfirmacionCerrarTrato = false;
+                _esperandoRespuestaOtro = false;
+                _cerrarTratoForzado = false;
+              } else if (ambos) {
                 _usuarioConfirmoCerrarTrato = yoConfirme;
                 _otroUsuarioConfirmoCerrarTrato = otroConfirme;
                 _mostrarBotonesCerrarTrato = false;
@@ -1402,11 +1488,19 @@ void dispose() {
                 }
               }
             });
+
+            await _guardarEstadoBloqueo();
+            _debugCartel('ESTADO CERRAR TRATO GUARDADO INMEDIATAMENTE');
           }
         }
       } catch (e) {
         print('Error al consultar cerrar-trato: $e');
       }
+      if (!mounted) {
+        _debugCartel('CARGA CANCELADA - CHAT CERRADO');
+        return;
+      }
+
       // 🔥 CONSULTAR SI ALGUIEN DIJO "SEGUIR CONVERSANDO"
       try {
         final idTokenSeguir = await FirebaseAuth.instance.currentUser?.getIdToken();
@@ -1448,12 +1542,21 @@ void dispose() {
         print('Error al consultar seguir-conversando: $e');
       }
 
+      if (!mounted) return;
+
       // 🔥 CONSULTAR EL ANÁLISIS AL FINAL, cuando ya se actualizaron
       // 🔥 todos los estados (cerrar-trato y seguir-conversando).
       await _analizarMensajeConIA('', user.uid, esMensajeNuevo: esMensajeNuevo);
 
+      if (!mounted) return;
+
       // 🔥 AHORA SÍ: verificar los botones de confirmar.
       await _verificarBotonConfirmar(user.uid);
+
+      if (!mounted) {
+        _debugCartel('CARGA CANCELADA - ANTES DEL GUARDADO FINAL');
+        return;
+      }
 
       // 🔥 Ya se conoce el estado real: mostrar input y guardarlo para la próxima vez
       if (mounted && !_estadoCargado) {
@@ -1469,17 +1572,17 @@ void dispose() {
       _guardarEstadoBloqueo();
 
     } else {
-      setState(() {
-        _isLoading = false;
-        _estadoCargado = true;
-      });
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+        });
+      }
     }
   } catch (e) {
     print('Error al cargar mensajes: $e');
     if (mounted) {
       setState(() {
         _isLoading = false;
-        _estadoCargado = true;
       });
     }
   }
@@ -2065,6 +2168,11 @@ Future<void> _obtenerFotoVendedorReal() async {
           'Authorization': 'Bearer $tokenAnalisis',
         },
       );
+
+      if (!mounted) {
+        _debugCartel('ANALISIS DESCARTADO - CHAT CERRADO');
+        return;
+      }
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
@@ -7434,7 +7542,24 @@ else
 
   final user = FirebaseAuth.instance.currentUser;
 
-  print('>>> BUILD: loading=$_isLoading, msgs=${_mensajes.length}, bloqueado=$_chatBloqueado');
+  final estadoDebugBuild = [
+    _esperaCerrarTratoCache,
+    _estadoCargado,
+    _usuarioConfirmoCerrarTrato,
+    _otroUsuarioConfirmoCerrarTrato,
+    _usuarioDecidioSeguirConversando,
+    _esperandoConfirmacionCerrarTrato,
+    _esperandoRespuestaOtro,
+    _chatBloqueado,
+    _propuestaEncuentroPendiente,
+    _consentimientoGrabacionPendiente,
+    _isLoading,
+  ].join('|');
+
+  if (_ultimoDebugBuild != estadoDebugBuild) {
+    _ultimoDebugBuild = estadoDebugBuild;
+    _debugCartel('BUILD - CAMBIO DE ESTADO');
+  }
 
     return Scaffold(
  appBar: _buildAppBar(context),
@@ -7587,7 +7712,10 @@ else
                           child: GestureDetector(
                             onTap: () async {
                               final hayPropuesta = await _hayPropuestaEncuentro();
-                              if (!hayPropuesta) {
+                              if (!mounted) return;
+
+                              if (!hayPropuesta &&
+                                  !_otroUsuarioConfirmoCerrarTrato) {
                                 setState(() {
                                   _mostrarBotonesCerrarTrato = false;
                                 });
@@ -7624,9 +7752,48 @@ else
                                 );
 
                                 print('>>> 🟢 cerrar-trato respuesta: ${r.statusCode} body=${r.body}');
+
+                                if (!mounted) return;
+
                                 if (r.statusCode == 200) {
                                   final data = jsonDecode(r.body);
                                   final ambos = data['ambos_confirmaron'] == true;
+
+                                  final requiereNueva =
+                                      data['requiere_nueva_propuesta'] == true;
+
+                                  if (requiereNueva) {
+                                    setState(() {
+                                      _requiereNuevaPropuesta = true;
+                                      _usuarioConfirmoCerrarTrato = true;
+                                      _otroUsuarioConfirmoCerrarTrato = true;
+                                      _esperaCerrarTratoCache = false;
+                                      _esperandoConfirmacionCerrarTrato = false;
+                                      _esperandoRespuestaOtro = false;
+                                      _mostrarBotonesCerrarTrato = false;
+                                      _mostrarBotonesConfirmar = false;
+                                      _cerrarTratoForzado = false;
+                                      _yoAbriCerrarTrato = false;
+                                      _usuarioDecidioSeguirConversando = false;
+                                    });
+
+                                    await _guardarEstadoBloqueo();
+
+                                    if (!mounted) return;
+
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(
+                                        content: Text(
+                                          'El encuentro anterior venció o faltan menos de 15 minutos. Proponé un nuevo encuentro.'
+                                        ),
+                                        backgroundColor: Colors.blue,
+                                        duration: Duration(seconds: 4),
+                                      ),
+                                    );
+
+                                    _mostrarInterfazEncuentro();
+                                    return;
+                                  }
 
                                   setState(() {
                                     _usuarioConfirmoCerrarTrato = true;
@@ -7652,7 +7819,8 @@ else
                                     );
                                   }
 
-                                  await _cargarMensajes(_conversacionIdActual);
+                                  await _guardarEstadoBloqueo();
+                                  await _cargarMensajes(_conversacionIdActual, forzar: true);
                                 }
                               } catch (e, st) {
                                 print('>>> 🔴 cerrar-trato EXCEPCIÓN: $e');
@@ -8495,6 +8663,49 @@ if (_esSolicitudCalificacion(mensaje['texto'] ?? '')) {
           ),
                 ),
 
+          if (_requiereNuevaPropuesta &&
+              !_chatBloqueado &&
+              !_propuestaEncuentroPendiente)
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.symmetric(
+                horizontal: 16,
+                vertical: 8,
+              ),
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: Colors.blue.shade50,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: Colors.blue.shade200,
+                ),
+              ),
+              child: Column(
+                children: [
+                  const Icon(
+                    Icons.event_busy,
+                    color: Colors.blue,
+                    size: 30,
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Ambos confirmaron cerrar el trato. Es necesario proponer un nuevo encuentro.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: Colors.blue,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  ElevatedButton.icon(
+                    onPressed: _mostrarInterfazEncuentro,
+                    icon: const Icon(Icons.calendar_month),
+                    label: const Text('Proponer nuevo encuentro'),
+                  ),
+                ],
+              ),
+            ),
+
           // 🔥 LÍNEA DIVISORIA ENTRE EL CHAT Y EL INPUT
           Container(
             height: 1,
@@ -8503,8 +8714,12 @@ if (_esSolicitudCalificacion(mensaje['texto'] ?? '')) {
 
          // 🔥 BOTÓN DE CALIFICACIÓN ELIMINADO - AHORA SOLO APARECE EN EL LISTVIEW
               // 🔥 BOTÓN DE CALIFICACIÓN ELIMINADO - AHORA SOLO APARECE EN EL LISTVIEW
-         // 🔥 EL ÓVALO COMPLETO DEL INPUT SE OCULTA SI HAY PROPUESTA PENDIENTE O CHAT BLOQUEADO
-         if (!_propuestaEncuentroPendiente && !_chatBloqueado && !_consentimientoGrabacionPendiente)
+         // 🔥 Mostrar el recuadro desde caché sin habilitar el input.
+         if (!_chatBloqueado &&
+             !_consentimientoGrabacionPendiente &&
+             (_esperaCerrarTratoCache ||
+              _esperandoConfirmacionCerrarTrato ||
+              (_estadoCargado && !_propuestaEncuentroPendiente)))
   SafeArea(
   top: false,
   bottom: true,
@@ -8529,9 +8744,10 @@ if (_esSolicitudCalificacion(mensaje['texto'] ?? '')) {
 
 
       // 🔥 CARTEL: YO CONFIRMÉ CERRAR TRATO, ESPERANDO AL OTRO
-      if (_usuarioConfirmoCerrarTrato &&
-          !_otroUsuarioConfirmoCerrarTrato &&
-          !_usuarioDecidioSeguirConversando &&
+      if ((_esperaCerrarTratoCache ||
+          (_usuarioConfirmoCerrarTrato &&
+           !_otroUsuarioConfirmoCerrarTrato &&
+           !_usuarioDecidioSeguirConversando)) &&
           !_chatBloqueado)
         Container(
           margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -8580,9 +8796,12 @@ if (_esSolicitudCalificacion(mensaje['texto'] ?? '')) {
 
       // 🔥 INPUT (solo si NO hay botones de cerrar trato ni espera)
       // 🔥 El input se muestra si NO hay modal de decisión pendiente
-      if ((!_esperandoRespuestaOtro &&
+      if (_estadoCargado &&
+          !_esperaCerrarTratoCache &&
+          !_propuestaEncuentroPendiente &&
+          ((!_esperandoRespuestaOtro &&
            (!_mostrarBotonesCerrarTrato || _usuarioConfirmoCerrarTrato) &&
-           !_esperandoConfirmacionCerrarTrato) || _chatBloqueado)
+           !_esperandoConfirmacionCerrarTrato) || _chatBloqueado))
       Row(
     crossAxisAlignment: CrossAxisAlignment.center,
     children: [
