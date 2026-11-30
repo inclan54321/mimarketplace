@@ -5420,6 +5420,28 @@ async function crearAdvertencia(uid, motivo) {
     }
 }
 
+async function debeDiferirTardanza(uid, cliente) {
+    const resultado = await cliente.query(`
+        SELECT
+            COALESCE((
+                SELECT llegadas_tarde
+                FROM contabilidad_asistencia
+                WHERE usuario_id = $1
+            ), 0) AS tardanzas,
+            (
+                SELECT COUNT(*)::integer
+                FROM advertencias_usuarios
+                WHERE usuario_id = $1
+                  AND activa = TRUE
+            ) AS advertencias
+    `, [uid]);
+
+    const estado = resultado.rows[0];
+
+    return Number(estado.tardanzas) >= 2 &&
+           Number(estado.advertencias) >= 2;
+}
+
 async function aplicarTardanza(uid, minutos, cliente = pool) {
     const r = await cliente.query(`
         INSERT INTO contabilidad_asistencia
@@ -5447,6 +5469,93 @@ async function aplicarTardanza(uid, minutos, cliente = pool) {
 
     return false;
 }
+
+// 🔥 Contabilizar tardanzas diferidas
+cron.schedule('* * * * *', async () => {
+    const cliente = await pool.connect();
+
+    let usuarioAdvertencia = null;
+
+    try {
+        await cliente.query('BEGIN');
+
+        const pendientes = await cliente.query(`
+            SELECT id, usuario_id, encuentro_id, minutos_antes
+            FROM eventos_tardanza
+            WHERE contabilizado = FALSE
+              AND contabilizar_desde IS NOT NULL
+              AND contabilizar_desde <= NOW()
+            ORDER BY contabilizar_desde ASC
+            LIMIT 1
+            FOR UPDATE SKIP LOCKED
+        `);
+
+        if (pendientes.rows.length === 0) {
+            await cliente.query('COMMIT');
+            return;
+        }
+
+        const tardanza = pendientes.rows[0];
+
+        await cliente.query(
+            `SELECT pg_advisory_xact_lock(
+                hashtextextended($1::text, 0)
+            )`,
+            [tardanza.usuario_id]
+        );
+
+        const minutosTarde = Math.max(
+            0,
+            -Number(tardanza.minutos_antes)
+        );
+
+        const generarAdvertencia = await aplicarTardanza(
+            tardanza.usuario_id,
+            minutosTarde,
+            cliente
+        );
+
+        await cliente.query(
+            `UPDATE eventos_tardanza
+             SET contabilizado = TRUE
+             WHERE id = $1`,
+            [tardanza.id]
+        );
+
+        await cliente.query('COMMIT');
+
+        if (generarAdvertencia) {
+            usuarioAdvertencia = tardanza.usuario_id;
+        }
+
+        console.log(
+            `>>> ⏰ [TARDANZA DIFERIDA] Contabilizada: usuario ${tardanza.usuario_id}, encuentro ${tardanza.encuentro_id}`
+        );
+
+    } catch (e) {
+        await cliente.query('ROLLBACK');
+        console.error(
+            '>>> ❌ Error contabilizando tardanza diferida:',
+            e.message
+        );
+    } finally {
+        cliente.release();
+    }
+
+    if (usuarioAdvertencia) {
+        try {
+            await crearAdvertencia(
+                usuarioAdvertencia,
+                '3 llegadas tardías a encuentros'
+            );
+        } catch (e) {
+            console.error(
+                '>>> ❌ Error generando advertencia diferida:',
+                e.message
+            );
+        }
+    }
+});
 
 async function aplicarAusencia(uid) {
     await pool.query(`
@@ -18013,6 +18122,7 @@ app.post('/api/encuentro/verificar-facial', verificarTokenFirebase, async (req, 
                              DO UPDATE SET minutos_antes =
                                  EXCLUDED.minutos_antes
                              WHERE eventos_tardanza.contabilizado = FALSE
+                               AND eventos_tardanza.contabilizar_desde IS NULL
                              RETURNING id`,
                             [
                                 encuentro_id,
@@ -18027,18 +18137,44 @@ app.post('/api/encuentro/verificar-facial', verificarTokenFirebase, async (req, 
                                 Math.round(-minutosAntesSelfie)
                             );
 
-                            generarAdvertencia = await aplicarTardanza(
+                            await cliente.query(
+                                `SELECT pg_advisory_xact_lock(
+                                    hashtextextended($1::text, 0)
+                                )`,
+                                [usuario_id]
+                            );
+
+                            const diferir = await debeDiferirTardanza(
                                 usuario_id,
-                                minutosTarde,
                                 cliente
                             );
 
-                            await cliente.query(
-                                `UPDATE eventos_tardanza
-                                 SET contabilizado = TRUE
-                                 WHERE id = $1`,
-                                [nuevaTardanza.rows[0].id]
-                            );
+                            if (diferir) {
+                                await cliente.query(
+                                    `UPDATE eventos_tardanza
+                                     SET contabilizar_desde =
+                                         NOW() + INTERVAL '1 hour'
+                                     WHERE id = $1`,
+                                    [nuevaTardanza.rows[0].id]
+                                );
+
+                                console.log(
+                                    `>>> ⏳ [TARDANZA] Diferida 1 hora: usuario ${usuario_id}, encuentro ${encuentro_id}`
+                                );
+                            } else {
+                                generarAdvertencia = await aplicarTardanza(
+                                    usuario_id,
+                                    minutosTarde,
+                                    cliente
+                                );
+
+                                await cliente.query(
+                                    `UPDATE eventos_tardanza
+                                     SET contabilizado = TRUE
+                                     WHERE id = $1`,
+                                    [nuevaTardanza.rows[0].id]
+                                );
+                            }
 
                             await cliente.query(
                                 `INSERT INTO alertas

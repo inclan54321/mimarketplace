@@ -8620,11 +8620,7 @@ else
             ),
 
           Expanded(
-            child: (_isLoading ||
-                    (!_estadoCargado &&
-                     (_bloqueoInicialCache ||
-                      (!_inputLibreCache &&
-                       !_propuestaEncuentroPendiente))))
+            child: _isLoading
                 ? const Center(child: CircularProgressIndicator())
                 : (_chatBloqueado && !_viendoMensajesEnTratoCerrado && !_encuentroNoPresentado)
                     ? _buildPantallaTratoCerrado()
