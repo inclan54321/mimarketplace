@@ -2120,10 +2120,38 @@ void dispose() {
   }
 Future<void> _consultarVerificacionOtroUsuario() async {
   try {
-    final idToken =
-        await FirebaseAuth.instance.currentUser?.getIdToken();
+    if (!mounted || _otroUsuarioVerificado) return;
 
-    if (idToken == null) return;
+    final user = FirebaseAuth.instance.currentUser;
+
+    if (user == null || widget.otroUsuarioId.isEmpty) return;
+
+    final prefs = await SharedPreferences.getInstance();
+
+    if (!mounted) return;
+
+    final cacheKey =
+        'usuario_verificado_${user.uid}_${widget.otroUsuarioId}';
+
+    // ⚡ Si ya fue verificado, recuperar desde caché y terminar.
+    if (prefs.getBool(cacheKey) == true) {
+      if (!_otroUsuarioVerificado) {
+        setState(() {
+          _otroUsuarioVerificado = true;
+        });
+      }
+
+      debugPrint(
+        '>>> ⚡ [CACHE VERIFICADO] Recuperado sin consultar Railway',
+      );
+
+      return;
+    }
+
+    // 🔄 Consultar únicamente usuarios todavía no verificados.
+    final idToken = await user.getIdToken();
+
+    if (!mounted || idToken == null) return;
 
     final response = await http.get(
       Uri.parse(
@@ -2138,15 +2166,21 @@ Future<void> _consultarVerificacionOtroUsuario() async {
 
     if (response.statusCode == 200) {
       final data = jsonDecode(response.body);
-      final verificado = data['verificado'] == true;
 
-      setState(() {
-        _otroUsuarioVerificado = verificado;
-      });
+      // 💾 Guardar únicamente verificaciones positivas.
+      if (data['verificado'] == true) {
+        if (!_otroUsuarioVerificado) {
+          setState(() {
+            _otroUsuarioVerificado = true;
+          });
+        }
 
-      debugPrint(
-        '>>> 🔵 [CHAT] Otro usuario verificado: $verificado',
-      );
+        await prefs.setBool(cacheKey, true);
+
+        debugPrint(
+          '>>> 💾 [CACHE VERIFICADO] Guardado permanentemente',
+        );
+      }
     } else {
       debugPrint(
         '>>> ⚠️ [CHAT] Error consultando verificación: ${response.statusCode}',
