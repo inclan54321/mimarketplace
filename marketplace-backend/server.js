@@ -8561,6 +8561,12 @@ app.get('/api/productos', rateLimitProductos, verificarTokenOpcional, async (req
                  WHERE estado_moderacion = $1 
                    AND estado = $2
                    AND COALESCE(vendido, FALSE) = FALSE
+                   AND NOT EXISTS (
+                       SELECT 1
+                       FROM suspensiones_usuarios s
+                       WHERE s.usuario_id = productos_app.vendedor_id
+                         AND s.fin > NOW()
+                   )
                    AND (pais = $3 OR pais IS NULL)
                  ORDER BY id DESC`,
                 ['aprobado', 'activo', paisUsuario]
@@ -8571,6 +8577,12 @@ app.get('/api/productos', rateLimitProductos, verificarTokenOpcional, async (req
                  WHERE estado_moderacion = $1 
                    AND estado = $2
                    AND COALESCE(vendido, FALSE) = FALSE
+                   AND NOT EXISTS (
+                       SELECT 1
+                       FROM suspensiones_usuarios s
+                       WHERE s.usuario_id = productos_app.vendedor_id
+                         AND s.fin > NOW()
+                   )
                  ORDER BY id DESC`,
                 ['aprobado', 'activo']
             );
