@@ -1293,6 +1293,49 @@ Future<void> _enviarDenuncia(String motivo) async {
                         }
                         print('>>> 2. USUARIO LOGUEADO: ${user.uid}');
                         try {
+                          final tokenPermiso = await user.getIdToken();
+
+                          if (tokenPermiso == null) {
+                            throw Exception('No se pudo autenticar la cuenta');
+                          }
+
+                          final permiso = await http.get(
+                            Uri.parse(
+                              'https://mimarketplace-production.up.railway.app/api/chat/permiso',
+                            ),
+                            headers: {
+                              'Authorization': 'Bearer $tokenPermiso',
+                            },
+                          ).timeout(const Duration(seconds: 10));
+
+                          if (!mounted) return;
+
+                          if (permiso.statusCode != 200) {
+                            final datos = jsonDecode(permiso.body);
+
+                            if (datos['codigo'] == 'CUENTA_SUSPENDIDA') {
+                              await showDialog<void>(
+                                context: context,
+                                builder: (ctx) => AlertDialog(
+                                  title: const Text('Cuenta suspendida'),
+                                  content: Text(
+                                    datos['error']?.toString() ??
+                                    'Tu cuenta está suspendida temporalmente.',
+                                  ),
+                                  actions: [
+                                    TextButton(
+                                      onPressed: () => Navigator.pop(ctx),
+                                      child: const Text('Entendido'),
+                                    ),
+                                  ],
+                                ),
+                              );
+                              return;
+                            }
+
+                            throw Exception('No se pudo verificar el permiso de acceso al chat');
+                          }
+
                           print('>>> 3. PRODUCTO: ${_producto.nombre}');
                           print('>>> 4. IMAGEN URL: ${_producto.imagenUrl}');
                           final idTokenGet = await FirebaseAuth.instance.currentUser?.getIdToken();

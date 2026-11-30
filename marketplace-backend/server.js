@@ -5464,21 +5464,42 @@ async function aplicarAusencia(uid) {
 async function bloquearSiSuspendido(req, res, next) {
     try {
         const s = await pool.query(
-            `SELECT fin FROM suspensiones_usuarios
+            `SELECT fin,
+                    CEIL(EXTRACT(EPOCH FROM (fin - NOW())) / 86400)::integer
+                    AS dias_restantes
+             FROM suspensiones_usuarios
              WHERE usuario_id = $1 AND fin > NOW()
              ORDER BY fin DESC LIMIT 1`,
             [req.usuarioAutenticado]
         );
+
         if (s.rows.length > 0) {
+            const dias = Math.max(1, s.rows[0].dias_restantes);
+
             return res.status(403).json({
-                error: 'Tu cuenta está suspendida temporalmente.',
+                error: `Tu cuenta está suspendida temporalmente. Te ${dias === 1 ? 'queda' : 'quedan'} ${dias} ${dias === 1 ? 'día' : 'días'} de suspensión.`,
                 codigo: 'CUENTA_SUSPENDIDA',
                 suspendido_hasta: s.rows[0].fin,
+                dias_restantes: dias
             });
         }
-    } catch (e) { /* si falla, no bloquear */ }
+    } catch (e) {
+        console.error('>>> Error verificando suspensión:', e.message);
+
+        return res.status(503).json({
+            error: 'No se pudo verificar el estado de tu cuenta. Inténtalo nuevamente.',
+            codigo: 'ERROR_VERIFICAR_SUSPENSION'
+        });
+    }
+
     next();
 }
+
+// 🔐 Verificar permiso para acceder al chat
+app.get('/api/chat/permiso', verificarTokenFirebase, bloquearSiSuspendido, (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json({ permitido: true });
+});
 
 // 🔥 CRON MENSUAL (día 1, 4:00 AM CR): -2 tardanzas a todos y -1 advertencia cada 3 meses
 cron.schedule('0 10 1 * *', async () => {
@@ -9649,7 +9670,7 @@ app.post('/api/mensajes', rateLimitMensajes, verificarTokenFirebase, bloquearSiS
 
 
 // ===== RUTA PARA SUBIR AUDIO EN EL CHAT =====
-app.post('/api/mensajes/audio', verificarTokenFirebase, uploadAudio.single('audio'), validarAudioM4A, moderarAudioChatEscudo, async (req, res) => {
+app.post('/api/mensajes/audio', verificarTokenFirebase, bloquearSiSuspendido, uploadAudio.single('audio'), validarAudioM4A, moderarAudioChatEscudo, async (req, res) => {
     try {
         const { conversacion_id, usuario_id, texto } = req.body;
         const audio_url = req.file ? `/uploads/audios/${req.file.filename}` : '';
@@ -9775,7 +9796,7 @@ app.get('/api/conversaciones/:usuario_id', verificarTokenFirebase, async (req, r
     }
 });
 
-app.post('/api/conversaciones', verificarTokenFirebase, async (req, res) => {
+app.post('/api/conversaciones', verificarTokenFirebase, bloquearSiSuspendido, async (req, res) => {
     try {
         console.log('>>> 1. POST /api/conversaciones recibido');
         const { usuario1_id, usuario2_id, producto_nombre, producto_id, producto_imagen } = req.body;

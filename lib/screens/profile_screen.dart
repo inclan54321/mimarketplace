@@ -329,7 +329,34 @@ Future<void> _cargarMasVistos() async {
     // ✅ 2. CARGAR DEL SERVIDOR EN SEGUNDO PLANO (ACTUALIZAR)
     try {
       print('>>> CARGANDO PRODUCTOS DEL VENDEDOR: ${user.uid}');
-      final productos = await ProductoService().getProductosByVendedor(user.uid);
+
+      final idToken = await user.getIdToken();
+
+      if (idToken == null) {
+        throw Exception('No se pudo autenticar al propietario');
+      }
+
+      final response = await http.get(
+        Uri.parse(
+          'https://mimarketplace-production.up.railway.app/api/productos/vendedor/${user.uid}',
+        ),
+        headers: {
+          'Authorization': 'Bearer $idToken',
+        },
+      );
+
+      if (response.statusCode != 200) {
+        throw Exception(
+          'Error al cargar mis artículos: ${response.statusCode}',
+        );
+      }
+
+      final List data = jsonDecode(response.body);
+
+      final productos = data
+          .map((json) => Producto.fromJson(json))
+          .toList();
+
       print('>>> PRODUCTOS ENCONTRADOS: ${productos.length}');
       
       // Guardar en caché
@@ -380,7 +407,11 @@ Future<void> _cargarMasVistos() async {
           if (idToken != null) 'Authorization': 'Bearer $idToken',
         },
       );
-      print('Status code: ${response.statusCode}');
+      print('>>> [FAVORITOS] HTTP ${response.statusCode}');
+
+      if (response.statusCode != 200) {
+        print('>>> [FAVORITOS] ERROR: ${response.body}');
+      }
       
       if (response.statusCode == 200) {
         final List data = jsonDecode(response.body);
