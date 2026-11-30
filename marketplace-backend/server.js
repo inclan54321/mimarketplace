@@ -5118,6 +5118,12 @@ async function buscarProductosSemanticos(
             WHERE p.estado = 'activo'
               AND p.estado_moderacion = 'aprobado'
               AND COALESCE(p.vendido, FALSE) = FALSE
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM suspensiones_usuarios s
+                  WHERE s.usuario_id = p.vendedor_id
+                    AND s.fin > NOW()
+              )
 
               AND (
                   p.fecha_expiracion IS NULL
@@ -8008,6 +8014,12 @@ async function buscarProductosTextuales(
          WHERE p.estado_moderacion = 'aprobado'
            AND p.estado = 'activo'
            AND COALESCE(p.vendido, FALSE) = FALSE
+           AND NOT EXISTS (
+               SELECT 1
+               FROM suspensiones_usuarios s
+               WHERE s.usuario_id = p.vendedor_id
+                 AND s.fin > NOW()
+           )
            AND (
                p.fecha_expiracion IS NULL
                OR p.fecha_expiracion > NOW()
@@ -8207,6 +8219,12 @@ app.get(
                    AND p.estado = 'activo'
                    AND p.estado_moderacion = 'aprobado'
                    AND COALESCE(p.vendido, FALSE) = FALSE
+                   AND NOT EXISTS (
+                       SELECT 1
+                       FROM suspensiones_usuarios s
+                       WHERE s.usuario_id = p.vendedor_id
+                         AND s.fin > NOW()
+                   )
                    AND (
                        p.fecha_expiracion IS NULL
                        OR p.fecha_expiracion > NOW()
@@ -8307,6 +8325,12 @@ app.get('/api/productos/impulsados', verificarTokenOpcional, async (req, res) =>
           AND p.estado_moderacion = 'aprobado'
           AND p.estado = 'activo'
           AND COALESCE(p.vendido, FALSE) = FALSE
+          AND NOT EXISTS (
+              SELECT 1
+              FROM suspensiones_usuarios s
+              WHERE s.usuario_id = p.vendedor_id
+                AND s.fin > NOW()
+          )
           AND (p.pais = $1 OR p.pais IS NULL)
         ORDER BY i.fecha_impulso DESC
         LIMIT 20
@@ -8322,6 +8346,12 @@ app.get('/api/productos/impulsados', verificarTokenOpcional, async (req, res) =>
           AND p.estado_moderacion = 'aprobado'
           AND p.estado = 'activo'
           AND COALESCE(p.vendido, FALSE) = FALSE
+          AND NOT EXISTS (
+              SELECT 1
+              FROM suspensiones_usuarios s
+              WHERE s.usuario_id = p.vendedor_id
+                AND s.fin > NOW()
+          )
         ORDER BY i.fecha_impulso DESC
         LIMIT 20
       `);
@@ -8480,6 +8510,12 @@ app.get('/api/productos/categoria/:categoria', rateLimitCategoria, verificarToke
                    AND p.estado_moderacion = 'aprobado' 
                    AND p.estado = 'activo'
                    AND COALESCE(p.vendido, FALSE) = FALSE
+                   AND NOT EXISTS (
+                       SELECT 1
+                       FROM suspensiones_usuarios s
+                       WHERE s.usuario_id = p.vendedor_id
+                         AND s.fin > NOW()
+                   )
                    AND (p.pais = $2 OR p.pais IS NULL)`,
                 [categoria, paisUsuario]
             );
@@ -8491,7 +8527,13 @@ app.get('/api/productos/categoria/:categoria', rateLimitCategoria, verificarToke
                  WHERE p.categoria = $1 
                    AND p.estado_moderacion = 'aprobado' 
                    AND p.estado = 'activo'
-                   AND COALESCE(p.vendido, FALSE) = FALSE`,
+                   AND COALESCE(p.vendido, FALSE) = FALSE
+                   AND NOT EXISTS (
+                       SELECT 1
+                       FROM suspensiones_usuarios s
+                       WHERE s.usuario_id = p.vendedor_id
+                         AND s.fin > NOW()
+                   )`,
                 [categoria]
             );
         }
@@ -8550,7 +8592,13 @@ app.get('/api/productos/vendedor/:vendedor_id', rateLimitVendedor, async (req, r
              WHERE p.vendedor_id = $1 
                AND p.estado_moderacion = 'aprobado'
                AND p.estado IS DISTINCT FROM 'privado'
-               AND COALESCE(p.vendido, FALSE) = FALSE`,
+               AND COALESCE(p.vendido, FALSE) = FALSE
+               AND NOT EXISTS (
+                   SELECT 1
+                   FROM suspensiones_usuarios s
+                   WHERE s.usuario_id = p.vendedor_id
+                     AND s.fin > NOW()
+               )`,
             [vendedor_id]
         );
         res.json(result.rows);
@@ -9860,7 +9908,13 @@ app.get('/api/favoritos/:usuario_id', verificarTokenFirebase, async (req, res) =
              LEFT JOIN usuarios u ON p.vendedor_id = u.uid
              WHERE f.usuario_id = $1
                AND p.estado_moderacion = 'aprobado'
-               AND COALESCE(p.vendido, FALSE) = FALSE`,
+               AND COALESCE(p.vendido, FALSE) = FALSE
+               AND NOT EXISTS (
+                   SELECT 1
+                   FROM suspensiones_usuarios s
+                   WHERE s.usuario_id = p.vendedor_id
+                     AND s.fin > NOW()
+               )`,
             [usuario_id]
         );
         
@@ -14110,6 +14164,12 @@ app.get('/api/recomendaciones/:usuario_id', verificarTokenFirebase, async (req, 
                AND p.estado_moderacion = 'aprobado'
                AND p.estado = 'activo'
                AND COALESCE(p.vendido, FALSE) = FALSE
+               AND NOT EXISTS (
+                   SELECT 1
+                   FROM suspensiones_usuarios s
+                   WHERE s.usuario_id = p.vendedor_id
+                     AND s.fin > NOW()
+               )
                AND ($2::text IS NULL OR p.pais = $2 OR p.pais IS NULL)
              ORDER BY r.score DESC
              LIMIT 20`,
@@ -14127,6 +14187,12 @@ app.get('/api/recomendaciones/:usuario_id', verificarTokenFirebase, async (req, 
                  WHERE p.estado_moderacion = 'aprobado'
                    AND p.estado = 'activo'
                    AND COALESCE(p.vendido, FALSE) = FALSE
+                   AND NOT EXISTS (
+                       SELECT 1
+                       FROM suspensiones_usuarios s
+                       WHERE s.usuario_id = p.vendedor_id
+                         AND s.fin > NOW()
+                   )
                    AND ($1::text IS NULL OR p.pais = $1 OR p.pais IS NULL)
                    AND p.id NOT IN (SELECT unnest($2::int[]))
                  ORDER BY COALESCE(p.vistas, 0) DESC, p.id DESC

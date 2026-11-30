@@ -179,10 +179,12 @@ class RewardedAdManager {
 
         finalizar();
 
-        try {
-          onDismissed();
-        } catch (e) {
-          debugPrint('>>> [ADMOB] Error callback: $e');
+        if (!rewarded) {
+          try {
+            onDismissed();
+          } catch (e) {
+            debugPrint('>>> [ADMOB] Error callback: $e');
+          }
         }
       },
       onAdFailedToShowFullScreenContent: (ad, error) {
@@ -200,6 +202,8 @@ class RewardedAdManager {
           if (rewarded) return;
 
           rewarded = true;
+
+          debugPrint('>>> ✅ [ADMOB] Recompensa recibida correctamente');
 
           try {
             onRewarded();

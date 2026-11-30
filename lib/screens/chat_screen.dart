@@ -147,6 +147,7 @@ class _ChatScreenState extends State<ChatScreen>
   bool _requiereNuevaPropuesta = false;
   bool _mostrarAvisoNuevaPropuesta = false;
   bool _inputLibreCache = false;
+  bool _bloqueoInicialCache = false;
 
   final Stopwatch _relojDebugCartel = Stopwatch()..start();
   String _ultimoDebugBuild = '';
@@ -720,8 +721,8 @@ _iaActiva = activoBackend && (yoAcepte || activadoPor == user.uid || esRevisor);
             !_propuestaEncuentroPendiente &&
             !_requiereNuevaPropuesta &&
             !_consentimientoGrabacionPendiente &&
-            !_usuarioConfirmoCerrarTrato &&
-            !_otroUsuarioConfirmoCerrarTrato,
+            (_usuarioConfirmoCerrarTrato ==
+                _otroUsuarioConfirmoCerrarTrato),
       }));
       _debugCartel('GUARDAR CACHE - FIN');
 
@@ -770,6 +771,7 @@ _iaActiva = activoBackend && (yoAcepte || activadoPor == user.uid || esRevisor);
       final m = jsonDecode(raw) as Map<String, dynamic>;
       setState(() {
         _chatBloqueado = m['chatBloqueado'] == true;
+        _bloqueoInicialCache = _chatBloqueado;
 
         _inputLibreCache =
             m['inputLibre'] == true &&
@@ -1524,6 +1526,8 @@ void dispose() {
   final relojCarga = Stopwatch()..start();
   final futuroEscudo = _cargarEstadoEscudo();
 
+  bool desbloqueoConfirmadoBD = false;
+
   try {
     final tokenBloqueo = await user.getIdToken();
 
@@ -1545,6 +1549,11 @@ void dispose() {
       final chatBloqueadoBD = dataBloqueo['chat_bloqueado'] == true;
       final cerradoPorEscudoBD = dataBloqueo['cerrado_por_escudo'] == true;
       final noPresentadoBD = dataBloqueo['no_presentado'] == true;
+
+      desbloqueoConfirmadoBD =
+          dataBloqueo['chat_bloqueado'] == false &&
+          dataBloqueo['cerrado_por_escudo'] == false &&
+          dataBloqueo['no_presentado'] == false;
 
       print('>>> 🔒 Estado de bloqueo BD: chat_bloqueado=$chatBloqueadoBD, cerrado_por_escudo=$cerradoPorEscudoBD');
 
@@ -1796,7 +1805,14 @@ void dispose() {
                 _mostrarBotonesCerrarTrato = false;
                 _esperandoConfirmacionCerrarTrato = false;
                 _cerrarTratoForzado = false;
-                _chatBloqueado = true;
+
+                if (!desbloqueoConfirmadoBD) {
+                  _chatBloqueado = true;
+                } else {
+                  debugPrint(
+                    '>>> [CHAT] Respetando desbloqueo confirmado por BD',
+                  );
+                }
               } else if (yoConfirme && !otroConfirme) {
                 _usuarioConfirmoCerrarTrato = true;
                 _otroUsuarioConfirmoCerrarTrato = false;
@@ -1880,6 +1896,29 @@ void dispose() {
 
       // 🔥 CONSULTAR EL ANÁLISIS AL FINAL, cuando ya se actualizaron
       // 🔥 todos los estados (cerrar-trato y seguir-conversando).
+      if (mounted &&
+          desbloqueoConfirmadoBD &&
+          _usuarioConfirmoCerrarTrato &&
+          _otroUsuarioConfirmoCerrarTrato &&
+          !_chatBloqueado &&
+          !_escudoOtroRechazo &&
+          !_encuentroNoPresentado &&
+          !_requiereNuevaPropuesta &&
+          !_propuestaEncuentroPendiente &&
+          !_consentimientoGrabacionPendiente &&
+          !_esperaCerrarTratoCache &&
+          !_esperandoConfirmacionCerrarTrato &&
+          !_esperandoRespuestaOtro &&
+          !_mostrarBotonesCerrarTrato) {
+        setState(() {
+          _estadoCargado = true;
+        });
+
+        unawaited(_guardarEstadoBloqueo());
+
+        debugPrint('>>> ⚡ [CHAT] Input habilitado antes del análisis IA');
+      }
+
       await _analizarMensajeConIA('', user.uid, esMensajeNuevo: esMensajeNuevo);
 
       if (!mounted) return;
@@ -5085,6 +5124,10 @@ ListTile(
                                   }),
                                 );
 
+                                debugPrint(
+                                  '>>> [PROPUESTA ENCUENTRO] HTTP ${response.statusCode} | ${response.body}',
+                                );
+
                                 if (response.statusCode == 201) {
                                   enviadas++;
 
@@ -5120,8 +5163,14 @@ ListTile(
                               if (mounted) {
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   SnackBar(
-                                    content: Text('✅ $enviadas propuesta${enviadas == 1 ? '' : 's'} enviada${enviadas == 1 ? '' : 's'}'),
-                                    backgroundColor: Colors.green,
+                                    content: Text(
+                                      enviadas == 0
+                                          ? 'No se pudo enviar ninguna propuesta'
+                                          : '✅ $enviadas propuesta${enviadas == 1 ? '' : 's'} enviada${enviadas == 1 ? '' : 's'}',
+                                    ),
+                                    backgroundColor: enviadas == 0
+                                        ? Colors.red
+                                        : Colors.green,
                                   ),
                                 );
                               }
@@ -8571,7 +8620,11 @@ else
             ),
 
           Expanded(
-            child: _isLoading
+            child: (_isLoading ||
+                    (!_estadoCargado &&
+                     (_bloqueoInicialCache ||
+                      (!_inputLibreCache &&
+                       !_propuestaEncuentroPendiente))))
                 ? const Center(child: CircularProgressIndicator())
                 : (_chatBloqueado && !_viendoMensajesEnTratoCerrado && !_encuentroNoPresentado)
                     ? _buildPantallaTratoCerrado()
