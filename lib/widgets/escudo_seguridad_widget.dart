@@ -711,9 +711,13 @@ class _EscudoSeguridadWidgetState extends State<EscudoSeguridadWidget>
             // 🔥 SI EL TRATO NO ESTÁ CERRADO: flujo normal (cerrar / proponer)
             else ...[
               ListTile(
-                enabled: !widget.hayPropuestaPendiente,
+                enabled: !widget.hayPropuestaPendiente &&
+                    widget.onCerrarTrato != null,
                 leading: Opacity(
-                  opacity: widget.hayPropuestaPendiente ? 0.4 : 1.0,
+                  opacity: (widget.hayPropuestaPendiente ||
+                          widget.onCerrarTrato == null)
+                      ? 0.4
+                      : 1.0,
                   child: Image.asset(
                     'assets/icon/icon.png',
                     width: 28,
@@ -723,27 +727,31 @@ class _EscudoSeguridadWidgetState extends State<EscudoSeguridadWidget>
                         const Icon(Icons.sell, color: Colors.green, size: 28),
                   ),
                 ),
-                title: const Text('Cerrar trato', style: TextStyle(fontSize: 16)),
+                title: Text(
+                  'Cerrar trato',
+                  style: TextStyle(
+                    fontSize: 16,
+                    color: (widget.hayPropuestaPendiente ||
+                            widget.onCerrarTrato == null)
+                        ? Colors.grey
+                        : null,
+                  ),
+                ),
                 subtitle: Text(
-                  widget.hayPropuestaPendiente
-                      ? 'Esperá a que se resuelva la propuesta de encuentro'
-                      : 'Confirmar que el trato está cerrado',
+                  widget.onCerrarTrato == null
+                      ? 'Ya confirmaste cerrar el trato'
+                      : widget.hayPropuestaPendiente
+                          ? 'Esperá a que se resuelva la propuesta de encuentro'
+                          : 'Confirmar que el trato está cerrado',
                   style: const TextStyle(fontSize: 12, color: Colors.grey),
                 ),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  if (widget.hayPropuestaPendiente) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text('Esperá a que se resuelva la propuesta de encuentro pendiente.'),
-                        backgroundColor: Colors.orange,
-                        duration: Duration(seconds: 3),
-                      ),
-                    );
-                    return;
-                  }
-                  widget.onCerrarTrato?.call();
-                },
+                onTap: (widget.hayPropuestaPendiente ||
+                        widget.onCerrarTrato == null)
+                    ? null
+                    : () {
+                        Navigator.pop(ctx);
+                        widget.onCerrarTrato?.call();
+                      },
               ),
               // 🔥 Mostrar "Proponer encuentro" SIEMPRE, pero si ya hay una
               // propuesta pendiente/aceptada, avisar en vez de abrir el formulario.

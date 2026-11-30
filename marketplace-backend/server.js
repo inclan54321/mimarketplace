@@ -16497,12 +16497,41 @@ app.get('/api/conversaciones/:id/cerrar-trato', verificarTokenFirebase, async (r
             usuarios.includes(convData.usuario2_id) &&
             tratoFinalizado.rows.length === 0;
 
-        console.log(`>>> 🟢 GET cerrar-trato conv=${id}: usuarios=${JSON.stringify(usuarios)}, requiereNuevaPropuesta=${requiereNuevaPropuesta}`);
+        let mostrarAvisoNuevaPropuesta = false;
+
+        if (requiereNuevaPropuesta) {
+            const nuevaPropuesta = await pool.query(
+                `SELECT id
+                 FROM mensajes_app
+                 WHERE conversacion_id = $1
+                   AND usuario_id = 'SYSTEM'
+                   AND texto LIKE '||ENCUENTRO_PROPUESTA||%'
+                   AND id > (
+                       SELECT MAX(id)
+                       FROM mensajes_app
+                       WHERE conversacion_id = $1
+                         AND usuario_id IN ($2, $3)
+                         AND texto = '||CERRAR_TRATO||' || usuario_id
+                   )
+                 LIMIT 1`,
+                [id, convData.usuario1_id, convData.usuario2_id]
+            );
+
+            mostrarAvisoNuevaPropuesta =
+                nuevaPropuesta.rows.length === 0;
+        }
+
+        console.log('>>> [NUEVO ENCUENTRO]', {
+            conversacion: id,
+            requiereNuevaPropuesta,
+            mostrarAvisoNuevaPropuesta
+        });
 
         res.json({
             ambos_confirmaron: usuarios.length >= 2,
             usuarios: usuarios,
-            requiere_nueva_propuesta: requiereNuevaPropuesta
+            requiere_nueva_propuesta: requiereNuevaPropuesta,
+            mostrar_aviso_nueva_propuesta: mostrarAvisoNuevaPropuesta
         });
     } catch (error) {
         console.error('Error al consultar cerrar trato:', error);

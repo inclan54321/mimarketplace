@@ -140,6 +140,7 @@ class _ChatScreenState extends State<ChatScreen>
   bool _esperandoConfirmacionCerrarTrato = false; // 🔥 NUEVO
   bool _esperaCerrarTratoCache = false;
   bool _requiereNuevaPropuesta = false;
+  bool _mostrarAvisoNuevaPropuesta = false;
 
   final Stopwatch _relojDebugCartel = Stopwatch()..start();
   String _ultimoDebugBuild = '';
@@ -1441,6 +1442,10 @@ void dispose() {
 
               _requiereNuevaPropuesta =
                   data['requiere_nueva_propuesta'] == true;
+
+              _mostrarAvisoNuevaPropuesta =
+                  _requiereNuevaPropuesta &&
+                  data['mostrar_aviso_nueva_propuesta'] == true;
 
               if (ambos && _requiereNuevaPropuesta) {
                 _usuarioConfirmoCerrarTrato = yoConfirme;
@@ -4774,6 +4779,15 @@ ListTile(
 
                                 if (response.statusCode == 201) {
                                   enviadas++;
+
+                                  if (mounted &&
+                                      _requiereNuevaPropuesta) {
+                                    setState(() {
+                                      _mostrarAvisoNuevaPropuesta = false;
+                                    });
+
+                                    print('>>> 📅 Nueva propuesta enviada: aviso celeste ocultado');
+                                  }
                                 } else if (response.statusCode == 409) {
                                   // 🔥 Horario ocupado detectado por el backend
                                   final err = jsonDecode(response.body);
@@ -7462,19 +7476,31 @@ else
                     isActive: _iaActiva,
                     videoVistoInicial: _iaActiva,
                     emojiDesdeEstado: _conversationStatus,
-                    hayPropuestaAceptada: _hayPropuestaAceptadaEnCache,
+                    hayPropuestaAceptada:
+                        _hayPropuestaAceptadaEnCache &&
+                        !_requiereNuevaPropuesta,
                     hayPropuestaPendiente: _propuestaEncuentroPendiente,
                     tratoCerrado: _chatBloqueado && !_encuentroNoPresentado,
                     onCancelarTrato: _mostrarDialogoCancelarTrato,
-                    onCerrarTrato: () {
-                      setState(() {
-                        _mostrarBotonesCerrarTrato = true;
-                        _cerrarTratoForzado = true;
-                        _yoAbriCerrarTrato = true;   // 🔥 YO lo abrí
-                        _usuarioDecidioSeguirConversando = false;
-                        _mostrarBotonesConfirmar = false;
-                      });
-                    },
+                    onCerrarTrato: (!_requiereNuevaPropuesta &&
+                            (_usuarioConfirmoCerrarTrato ||
+                             _esperandoConfirmacionCerrarTrato ||
+                             _esperaCerrarTratoCache))
+                        ? null
+                        : () {
+                            if (_requiereNuevaPropuesta) {
+                              _mostrarInterfazEncuentro();
+                              return;
+                            }
+
+                            setState(() {
+                              _mostrarBotonesCerrarTrato = true;
+                              _cerrarTratoForzado = true;
+                              _yoAbriCerrarTrato = true;
+                              _usuarioDecidioSeguirConversando = false;
+                              _mostrarBotonesConfirmar = false;
+                            });
+                          },
                     onProponerEncuentro: () {
                       _mostrarInterfazEncuentro();
                     },
@@ -7765,6 +7791,7 @@ else
                                   if (requiereNueva) {
                                     setState(() {
                                       _requiereNuevaPropuesta = true;
+                                      _mostrarAvisoNuevaPropuesta = true;
                                       _usuarioConfirmoCerrarTrato = true;
                                       _otroUsuarioConfirmoCerrarTrato = true;
                                       _esperaCerrarTratoCache = false;
@@ -7781,17 +7808,57 @@ else
 
                                     if (!mounted) return;
 
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      const SnackBar(
-                                        content: Text(
-                                          'El encuentro anterior venció o faltan menos de 15 minutos. Proponé un nuevo encuentro.'
+                                    final continuar = await showDialog<bool>(
+                                      context: context,
+                                      barrierDismissible: false,
+                                      builder: (ctx) => AlertDialog(
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(20),
                                         ),
-                                        backgroundColor: Colors.blue,
-                                        duration: Duration(seconds: 4),
+                                        icon: const Icon(
+                                          Icons.event_busy,
+                                          color: Color(0xFF0A5BE0),
+                                          size: 48,
+                                        ),
+                                        title: const Text(
+                                          'Es necesario un nuevo encuentro',
+                                          textAlign: TextAlign.center,
+                                        ),
+                                        content: const Text(
+                                          'La fecha del encuentro anteriormente '
+                                          'aceptado ya pasó o faltan menos de '
+                                          '15 minutos.\n\n'
+                                          'Ambos confirmaron cerrar el trato. '
+                                          'Ahora deben acordar una nueva fecha '
+                                          'y hora para encontrarse.',
+                                          textAlign: TextAlign.center,
+                                        ),
+                                        actionsAlignment: MainAxisAlignment.center,
+                                        actions: [
+                                          TextButton(
+                                            onPressed: () =>
+                                                Navigator.pop(ctx, false),
+                                            child: const Text('Ahora no'),
+                                          ),
+                                          ElevatedButton(
+                                            onPressed: () =>
+                                                Navigator.pop(ctx, true),
+                                            style: ElevatedButton.styleFrom(
+                                              backgroundColor: const Color(0xFF0A5BE0),
+                                              foregroundColor: Colors.white,
+                                            ),
+                                            child: const Text('Entendido'),
+                                          ),
+                                        ],
                                       ),
                                     );
 
-                                    _mostrarInterfazEncuentro();
+                                    if (!mounted) return;
+
+                                    if (continuar == true) {
+                                      _mostrarInterfazEncuentro();
+                                    }
+
                                     return;
                                   }
 
@@ -8664,6 +8731,7 @@ if (_esSolicitudCalificacion(mensaje['texto'] ?? '')) {
                 ),
 
           if (_requiereNuevaPropuesta &&
+              _mostrarAvisoNuevaPropuesta &&
               !_chatBloqueado &&
               !_propuestaEncuentroPendiente)
             Container(
