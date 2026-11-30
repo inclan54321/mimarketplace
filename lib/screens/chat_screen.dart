@@ -56,6 +56,7 @@ class ChatScreen extends StatefulWidget {
    final String productoImagenDestacada;
   final String productoImagenesReales;
   final String fotoPerfil;
+  final bool cierrePendienteInicial;
   
 
   const ChatScreen({
@@ -73,6 +74,7 @@ class ChatScreen extends StatefulWidget {
   this.productoImagenDestacada = '',
   this.productoImagenesReales = '',
   required this.fotoPerfil, // ← NUEVO
+  this.cierrePendienteInicial = false,
   });
 
   @override
@@ -805,9 +807,23 @@ _iaActiva = activoBackend && (yoAcepte || activadoPor == user.uid || esRevisor);
         _encuentroNoPresentado = m['noPresentado'] == true;
         // 🔥 NO restaurar el modal de cerrar trato del caché: lo decide el servidor.
         // Si se restaura, aparece unos segundos y luego se apaga.
-        _mostrarBotonesCerrarTrato = false;
+        final cierreInicial =
+            widget.cierrePendienteInicial &&
+            !_chatBloqueado &&
+            !_encuentroNoPresentado;
 
-        // 🔥 Esperar la confirmación del servidor antes de habilitar el input.
+        _mostrarBotonesCerrarTrato = cierreInicial;
+
+        if (cierreInicial) {
+          _otroUsuarioConfirmoCerrarTrato = true;
+          _usuarioConfirmoCerrarTrato = false;
+          _cerrarTratoForzado = true;
+          _yoAbriCerrarTrato = false;
+          _mostrarBotonesConfirmar = false;
+          _esperaCerrarTratoCache = false;
+          _inputLibreCache = false;
+        }
+
         _estadoCargado = false;
       });
 
@@ -1088,6 +1104,15 @@ void initState() {
       );
     }
   });
+  if (widget.cierrePendienteInicial) {
+    _otroUsuarioConfirmoCerrarTrato = true;
+    _usuarioConfirmoCerrarTrato = false;
+    _mostrarBotonesCerrarTrato = true;
+    _cerrarTratoForzado = true;
+    _yoAbriCerrarTrato = false;
+    _inputLibreCache = false;
+  }
+
   _restaurarEstadoEscudo();
   _restauracionBloqueoInicial = _restaurarEstadoBloqueo();
 
@@ -1841,6 +1866,12 @@ void dispose() {
                 // no lo abrimos. Si ya estaba forzado, lo respetamos.
                 if (!yoConfirme && !otroConfirme) {
                   _esperandoConfirmacionCerrarTrato = false;
+
+                  if (widget.cierrePendienteInicial &&
+                      !_yoAbriCerrarTrato) {
+                    _mostrarBotonesCerrarTrato = false;
+                    _cerrarTratoForzado = false;
+                  }
                 }
               }
             });

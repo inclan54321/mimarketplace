@@ -877,6 +877,8 @@ class _ChatListScreenState extends State<ChatListScreen>
                 context,
                 MaterialPageRoute(
                   builder: (context) => ChatScreen(
+                    cierrePendienteInicial:
+                        chat['cierre_pendiente_otro'] == true,
                     conversacionId: conversacionId,
                     otroUsuario: otroUsuario,
                     otroUsuarioId: otroUsuarioId,

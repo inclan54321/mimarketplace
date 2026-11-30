@@ -9847,6 +9847,26 @@ app.get('/api/conversaciones/:usuario_id', verificarTokenFirebase, async (req, r
              p.categoria AS productoCategoria,
              p.descripcion AS productoDescripcion,
              p.direccion AS productoDireccion,
+             (
+                 NOT COALESCE(c.chat_bloqueado, FALSE)
+                 AND EXISTS (
+                     SELECT 1
+                     FROM mensajes_app m
+                     WHERE m.conversacion_id = c.id
+                       AND m.usuario_id = CASE
+                           WHEN c.usuario1_id = $1 THEN c.usuario2_id
+                           ELSE c.usuario1_id
+                       END
+                       AND m.texto = '||CERRAR_TRATO||' || m.usuario_id
+                 )
+                 AND NOT EXISTS (
+                     SELECT 1
+                     FROM mensajes_app m
+                     WHERE m.conversacion_id = c.id
+                       AND m.usuario_id = $1
+                       AND m.texto = '||CERRAR_TRATO||' || m.usuario_id
+                 )
+             ) AS cierre_pendiente_otro,
              (SELECT texto FROM mensajes_app WHERE conversacion_id = c.id ORDER BY fecha DESC LIMIT 1) AS ultimo_mensaje,
              (SELECT fecha FROM mensajes_app WHERE conversacion_id = c.id ORDER BY fecha DESC LIMIT 1) AS ultima_fecha,
              (SELECT usuario_id FROM mensajes_app WHERE conversacion_id = c.id ORDER BY fecha DESC LIMIT 1) AS ultimo_mensaje_usuario_id,
