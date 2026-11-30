@@ -16489,6 +16489,7 @@ app.post('/api/conversaciones/:id/cerrar-trato', verificarTokenFirebase, async (
             global.broadcast(id, {
                 tipo: 'estado_cambio',
                 estado: 'cerrar_trato',
+                usuario_id: usuario_id,
             });
 
             // 🔥 AVISAR AL OTRO USUARIO (alerta + push) si todavía no confirmó

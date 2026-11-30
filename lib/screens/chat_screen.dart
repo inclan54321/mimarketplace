@@ -897,6 +897,27 @@ _iaActiva = activoBackend && (yoAcepte || activadoPor == user.uid || esRevisor);
         print('>>> 🔄 WS cambio de estado: ${data['estado']}');
         if (!mounted) return;
 
+        // 🔥 Mostrar inmediatamente el cuadro de cerrar trato.
+        if (data['estado'] == 'cerrar_trato' &&
+            data['usuario_id'] == widget.otroUsuarioId &&
+            !_usuarioConfirmoCerrarTrato &&
+            !_chatBloqueado &&
+            !_encuentroNoPresentado &&
+            !_escudoOtroRechazo) {
+
+          setState(() {
+            _otroUsuarioConfirmoCerrarTrato = true;
+            _mostrarBotonesCerrarTrato = true;
+            _cerrarTratoForzado = true;
+            _yoAbriCerrarTrato = false;
+            _mostrarBotonesConfirmar = false;
+            _usuarioDecidioSeguirConversando = false;
+            _inputLibreCache = false;
+          });
+
+          debugPrint('>>> ⚡ CERRAR TRATO RECIBIDO EN VIVO');
+        }
+
         // 🔥 CUANDO AMBOS VERIFICAN Y EL CHAT SE LIBERA → modal de grabación
         if (data['estado'] == 'chat_desbloqueado' ||
             data['estado'] == 'escudo_verificado' ||
