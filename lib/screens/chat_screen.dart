@@ -141,6 +141,7 @@ class _ChatScreenState extends State<ChatScreen>
   bool _esperaCerrarTratoCache = false;
   bool _requiereNuevaPropuesta = false;
   bool _mostrarAvisoNuevaPropuesta = false;
+  bool _inputLibreCache = false;
 
   final Stopwatch _relojDebugCartel = Stopwatch()..start();
   String _ultimoDebugBuild = '';
@@ -162,7 +163,11 @@ class _ChatScreenState extends State<ChatScreen>
       'bloqueado=$_chatBloqueado | '
       'propuesta=$_propuestaEncuentroPendiente | '
       'consentimiento=$_consentimientoGrabacionPendiente | '
-      'loading=$_isLoading'
+      'loading=$_isLoading | '
+      'mounted=$mounted | '
+      'inputCache=$_inputLibreCache | '
+      'nuevaPropuesta=$_requiereNuevaPropuesta | '
+      'botonesCerrar=$_mostrarBotonesCerrarTrato'
     );
   }
   late final Future<void> _restauracionBloqueoInicial;
@@ -260,8 +265,90 @@ class _ChatScreenState extends State<ChatScreen>
     return byteData!.buffer.asUint8List();
   }
 
-  // 🔥 CONTROLLER DE LA MINIATURA DEL MAPA (para el pin)
-  MapLibreMapController? _miniMapaController;
+  // ⚡ Caché de miniaturas de mapas.
+  final Map<String, Future<File>> _archivosMiniaturasMapa = {};
+  final Map<String, MapLibreMapController> _controladoresMiniaturas = {};
+  final Set<String> _capturandoMiniaturas = {};
+
+  Future<File> _obtenerArchivoMiniatura(String clave) async {
+    final directorio = await getApplicationCacheDirectory();
+
+    final carpeta = Directory(
+      '${directorio.path}/miniaturas_encuentros',
+    );
+
+    if (!await carpeta.exists()) {
+      await carpeta.create(recursive: true);
+    }
+
+    return File('${carpeta.path}/$clave.png');
+  }
+
+  Future<void> _guardarMiniaturaMapa(
+    String clave,
+    double lat,
+    double lng,
+    File archivo,
+  ) async {
+    if (!mounted) return;
+
+    if (!_capturandoMiniaturas.add(clave)) return;
+
+    try {
+      final controlador = _controladoresMiniaturas[clave];
+
+      if (controlador == null) return;
+
+      final bytesPin = await _crearIconoPin(Colors.red);
+
+      if (!mounted) return;
+
+      await controlador.addImage('pin_mini', bytesPin);
+
+      await controlador.addSymbol(
+        SymbolOptions(
+          geometry: LatLng(lat, lng),
+          iconImage: 'pin_mini',
+          iconSize: 0.35,
+          iconAnchor: 'bottom',
+        ),
+      );
+
+      // Dar tiempo al mapa para terminar de dibujarse.
+      await Future.delayed(const Duration(seconds: 2));
+
+      if (!mounted ||
+          _controladoresMiniaturas[clave] != controlador) {
+        return;
+      }
+
+      final captura = await controlador.takeSnapshot(
+        width: 720,
+        height: 300,
+      ).timeout(const Duration(seconds: 10));
+
+      if (!mounted || captura.isEmpty) return;
+
+      final temporal = File('${archivo.path}.tmp');
+
+      await temporal.writeAsBytes(captura, flush: true);
+      await temporal.rename(archivo.path);
+
+      print(
+        '>>> 🗺️ [CACHE MAPA] Guardado: '
+        '${captura.length} bytes',
+      );
+
+      if (mounted) {
+        setState(() {});
+      }
+
+    } catch (e) {
+      print('>>> ❌ [CACHE MAPA] Error: $e');
+    } finally {
+      _capturandoMiniaturas.remove(clave);
+    }
+  }
 
   // 🚨 ANIMACIÓN DE REBOTE DEL BOTÓN DE EMERGENCIA
   late AnimationController _emergencyReboteController;
@@ -618,8 +705,28 @@ _iaActiva = activoBackend && (yoAcepte || activadoPor == user.uid || esRevisor);
         'quiereCerrarTrato': _quiereCerrarTrato,
         'mostrarBotonesCerrarTrato': _mostrarBotonesCerrarTrato,
         'noPresentado': _encuentroNoPresentado,
+        'inputLibre': (_estadoCargado ||
+            _inputLibreCache) &&
+            !_chatBloqueado &&
+            !_esperaCerrarTratoCache &&
+            !_esperandoConfirmacionCerrarTrato &&
+            !_esperandoRespuestaOtro &&
+            !_mostrarBotonesCerrarTrato &&
+            !_propuestaEncuentroPendiente &&
+            !_requiereNuevaPropuesta &&
+            !_consentimientoGrabacionPendiente &&
+            !_usuarioConfirmoCerrarTrato &&
+            !_otroUsuarioConfirmoCerrarTrato,
       }));
       _debugCartel('GUARDAR CACHE - FIN');
+
+      final guardado = prefs.getString(k);
+
+      print(
+        '>>> [DEBUG CELESTE] CACHE ESCRITA | '
+        'instancia=${identityHashCode(this)} | '
+        '$guardado'
+      );
     } catch (e) {
       print('Error al guardar estado de bloqueo: $e');
     }
@@ -658,6 +765,12 @@ _iaActiva = activoBackend && (yoAcepte || activadoPor == user.uid || esRevisor);
       final m = jsonDecode(raw) as Map<String, dynamic>;
       setState(() {
         _chatBloqueado = m['chatBloqueado'] == true;
+
+        _inputLibreCache =
+            m['inputLibre'] == true &&
+            !_chatBloqueado;
+
+        print('>>> ⚡ [CACHE INPUT] Input libre recuperado: $_inputLibreCache');
         _mostrarBotonesConfirmar = m['mostrarBotonesConfirmar'] == true;
 
         // 🔥 Recuperar inmediatamente el cartel celeste desde la caché.
@@ -694,6 +807,43 @@ _iaActiva = activoBackend && (yoAcepte || activadoPor == user.uid || esRevisor);
       _debugCartel('RESTAURAR CACHE - FIN');
     } catch (e) {
       print('Error al restaurar estado de bloqueo: $e');
+    }
+  }
+
+  // 🔥 Reiniciar el escudo después de cancelar el encuentro.
+  Future<void> _reiniciarEscudoPorCancelacion() async {
+    if (!mounted) return;
+
+    _timerCierreVentana?.cancel();
+
+    setState(() {
+      _iaActiva = false;
+      _escudoActivadoPor = null;
+      _escudoYoAcepte = false;
+      _escudoOtroRechazo = false;
+      _escudoConfirmado = false;
+      _mostrarModalEscudo = false;
+      _escudoYoViModal = false;
+      _escudoResuelto = false;
+      _estadoEscudoCargado = true;
+      _chatDesbloqueadoPorVerificacion = false;
+    });
+
+    try {
+      final prefs = await SharedPreferences.getInstance();
+
+      await prefs.remove(
+        'escudo_activo_${widget.conversacionId}',
+      );
+
+      await prefs.remove(
+        'chat_verificado_${widget.conversacionId}',
+      );
+
+      print('>>> 🛡️ Escudo reiniciado por cancelación');
+
+    } catch (e) {
+      print('>>> Error limpiando caché del escudo: $e');
     }
   }
 
@@ -758,6 +908,7 @@ _iaActiva = activoBackend && (yoAcepte || activadoPor == user.uid || esRevisor);
         }
         if (data['estado'] == 'trato_cancelado') {
           _cachePropuestas.clear();
+          unawaited(_reiniciarEscudoPorCancelacion());
         }
         if (data['estado'] == 'analisis_listo') {
           // 🔥 El servidor terminó de analizar: consultar al instante
@@ -938,7 +1089,6 @@ void initState() {
   });
   _restaurarEstadoEscudo();
   _restauracionBloqueoInicial = _restaurarEstadoBloqueo();
-  _cargarEstadoEscudo(); // 🔥 CRÍTICO: llena _escudoActivadoPor y dispara el modal
 
   // 🔥 Al abrir el chat, consultar si la ventana de grabación ya se cerró.
   // Si pasaron >20 min del encuentro, el backend hará el DELETE del escudo
@@ -988,6 +1138,7 @@ void initState() {
 
 @override
 void dispose() {
+  _debugCartel('DISPOSE - SALIENDO DEL CHAT');
   _wsService?.desconectar(); // 🔥 CERRAR WEBSOCKET
   _ocultarCirculoGrabacion(); // 🔥 ELIMINAR OVERLAY
   _oscilacionController.dispose(); // 🔥 LIBERAR ANIMACIÓN
@@ -1132,20 +1283,19 @@ void dispose() {
   // 🔥 GUARDAR PROPUESTAS EN CACHÉ LOCAL (solo las CERRADAS)
   Future<void> _guardarPropuestasEnCache() async {
     try {
-      if (_cachePropuestas.isEmpty) return;
+      if (!mounted) return;
 
-      // 🔥 Solo guardar las que NO están pendientes
+      // ⚡ Guardar todas las propuestas.
       final cerradas = <String, Map<String, dynamic>>{};
       _cachePropuestas.forEach((key, prop) {
-        final estado = prop['estado'] ?? 'pendiente';
-        if (estado != 'pendiente') {
-          cerradas[key] = prop;
-        }
+        cerradas[key] = Map<String, dynamic>.from(prop);
       });
 
       final prefs = await SharedPreferences.getInstance();
       final uid = FirebaseAuth.instance.currentUser?.uid ?? '';
       final cacheKey = 'propuestas_cache_${uid}_$_conversacionIdActual';
+
+      if (!mounted) return;
 
       if (cerradas.isEmpty) {
         await prefs.remove(cacheKey);
@@ -1168,15 +1318,14 @@ void dispose() {
       final raw = prefs.getString(cacheKey);
       if (raw == null || raw.isEmpty) return;
 
+      if (!mounted) return;
+
       final Map<String, dynamic> data = jsonDecode(raw);
       _cachePropuestas.clear();
+
       data.forEach((key, value) {
-        final prop = Map<String, dynamic>.from(value);
-        // 🔥 Solo cachear las cerradas
-        final estado = prop['estado'] ?? 'pendiente';
-        if (estado != 'pendiente') {
-          _cachePropuestas[key] = prop;
-        }
+        _cachePropuestas[key] =
+            Map<String, dynamic>.from(value);
       });
       print('>>> 💾 Propuestas CERRADAS cargadas desde caché: ${_cachePropuestas.length}');
 
@@ -1186,7 +1335,70 @@ void dispose() {
     }
   }
 
+  Future<void> _actualizarFotosMensajes(Set<String> ids) async {
+    await Future.wait(ids.map(_getFotoPerfil));
+
+    if (!mounted) return;
+
+    bool cambio = false;
+
+    for (final mensaje in _mensajes) {
+      final foto = _cacheFotosPerfil[mensaje['usuario_id']];
+
+      if (foto != null &&
+          foto.isNotEmpty &&
+          mensaje['foto_perfil'] != foto) {
+        mensaje['foto_perfil'] = foto;
+        cambio = true;
+      }
+    }
+
+    if (cambio) setState(() {});
+  }
+
+  Future<void>? _cargaEnCurso;
+  bool _recargaPendiente = false;
+  bool _recargaForzada = false;
+  bool _recargaMensajeNuevo = false;
+
+  // Si ya hay una carga corriendo, no lanza otra: pide UNA repetición al final
   Future<void> _cargarMensajes(
+    String conversacionId, {
+    bool esMensajeNuevo = false,
+    bool forzar = false,
+  }) {
+    if (_cargaEnCurso != null) {
+      _recargaPendiente = true;
+      _recargaForzada = _recargaForzada || forzar;
+      _recargaMensajeNuevo = _recargaMensajeNuevo || esMensajeNuevo;
+      return _cargaEnCurso!;
+    }
+
+    final f = () async {
+      try {
+        await _cargarMensajesInterno(conversacionId,
+            esMensajeNuevo: esMensajeNuevo, forzar: forzar);
+        while (_recargaPendiente && mounted) {
+          final f2 = _recargaForzada;
+          final n2 = _recargaMensajeNuevo;
+          _recargaPendiente = false;
+          _recargaForzada = false;
+          _recargaMensajeNuevo = false;
+          await _cargarMensajesInterno(conversacionId,
+              esMensajeNuevo: n2, forzar: f2);
+        }
+      } finally {
+        _recargaPendiente = false;
+        _recargaForzada = false;
+        _recargaMensajeNuevo = false;
+        _cargaEnCurso = null;
+      }
+    }();
+    _cargaEnCurso = f;
+    return f;
+  }
+
+  Future<void> _cargarMensajesInterno(
     String conversacionId, {
     bool esMensajeNuevo = false,
     bool forzar = false,
@@ -1229,21 +1441,26 @@ void dispose() {
     }
   }
 
-  // 🔥 Sincronizar posteriormente con el servidor.
-  await _cargarEstadoEscudo();
+  // ⚡ Consultar el escudo y el bloqueo simultáneamente.
+  final relojCarga = Stopwatch()..start();
+  final futuroEscudo = _cargarEstadoEscudo();
 
-  // 🔥 PRIMERO: consultar el estado de bloqueo y la verificación del encuentro.
-  // 🔥 Se hace ANTES de _cargarEstadoEscudo para que el AppBar se pinte
-  // 🔥 una sola vez con el botón correcto (escudo o emergencia).
   try {
     final tokenBloqueo = await user.getIdToken();
 
-    final rBloqueo = await http.get(
+    final futuroBloqueo = http.get(
       Uri.parse('https://mimarketplace-production.up.railway.app/api/conversaciones/$_conversacionIdActual/estado-bloqueo'),
       headers: {
         'Authorization': 'Bearer $tokenBloqueo',
       },
     );
+
+    final rBloqueo = await futuroBloqueo;
+    await futuroEscudo;
+
+    if (!mounted) return;
+
+    print('>>> ⚡ [CARGA CHAT] Escudo y bloqueo: ${relojCarga.elapsedMilliseconds}ms');
     if (rBloqueo.statusCode == 200) {
       final dataBloqueo = jsonDecode(rBloqueo.body);
       final chatBloqueadoBD = dataBloqueo['chat_bloqueado'] == true;
@@ -1353,12 +1570,26 @@ void dispose() {
           .map((i) => (i['usuario_id'] ?? '').toString())
           .where((id) => id.isNotEmpty && id != 'SYSTEM')
           .toSet();
-      await Future.wait(idsUnicos.map(_getFotoPerfil));
+      final fotosLocales = <String, String>{};
+
+      for (final mensaje in _mensajes) {
+        final uid = mensaje['usuario_id'] ?? '';
+        final foto = mensaje['foto_perfil'] ?? '';
+
+        if (uid.isNotEmpty && foto.isNotEmpty) {
+          fotosLocales[uid] = foto;
+        }
+      }
+
+      unawaited(_actualizarFotosMensajes(idsUnicos));
 
       List<Map<String, String>> mensajesConFotos = [];
       for (var item in data) {
         final usuarioId = item['usuario_id'] ?? '';
-        final fotoPerfil = await _getFotoPerfil(usuarioId);
+        final fotoPerfil =
+            _cacheFotosPerfil[usuarioId] ??
+            fotosLocales[usuarioId] ??
+            '';
         mensajesConFotos.add({
           'id': item['id']?.toString() ?? DateTime.now().millisecondsSinceEpoch.toString(),
           'texto': item['texto'] ?? '',
@@ -1412,17 +1643,31 @@ void dispose() {
 
       // 🔥 2. GUARDAR EN CACHÉ DESPUÉS DE CARGAR DEL SERVIDOR
       await _guardarMensajesEnCache(conversacionId, mensajesConFotos);
-      // 🔥 CONSULTAR SI ALGUIEN QUIERE CERRAR EL TRATO
-      // 🔥 REGLA NUEVA: si el OTRO confirmó, a mí me aparece el recuadro para decidir
+      // ⚡ Consultas de cierre de trato en paralelo.
+      Future<http.Response> consultarEstadoTrato(String ruta) async {
+        try {
+          final token = await user.getIdToken();
+
+          return await http.get(
+            Uri.parse(
+              'https://mimarketplace-production.up.railway.app/api/conversaciones/$_conversacionIdActual/$ruta'
+            ),
+            headers: {
+              if (token != null) 'Authorization': 'Bearer $token',
+            },
+          ).timeout(const Duration(seconds: 12));
+        } catch (e) {
+          print('>>> [CARGA CHAT] Error en $ruta: $e');
+          return http.Response('', 503);
+        }
+      }
+
+      final futuroCerrar = consultarEstadoTrato('cerrar-trato');
+      final futuroSeguir = consultarEstadoTrato('seguir-conversando');
+
       try {
         _debugCartel('CONSULTA CERRAR TRATO - INICIO');
-        final idTokenCerrar = await FirebaseAuth.instance.currentUser?.getIdToken();
-        final r = await http.get(
-          Uri.parse('https://mimarketplace-production.up.railway.app/api/conversaciones/$_conversacionIdActual/cerrar-trato'),
-          headers: {
-            if (idTokenCerrar != null) 'Authorization': 'Bearer $idTokenCerrar',
-          },
-        );
+        final r = await futuroCerrar;
         if (r.statusCode == 200) {
           final data = jsonDecode(r.body);
           final ambos = data['ambos_confirmaron'] == true;
@@ -1506,15 +1751,9 @@ void dispose() {
         return;
       }
 
-      // 🔥 CONSULTAR SI ALGUIEN DIJO "SEGUIR CONVERSANDO"
+      // 🔥 Recuperar la consulta iniciada anteriormente.
       try {
-        final idTokenSeguir = await FirebaseAuth.instance.currentUser?.getIdToken();
-        final r = await http.get(
-          Uri.parse('https://mimarketplace-production.up.railway.app/api/conversaciones/$_conversacionIdActual/seguir-conversando'),
-          headers: {
-            if (idTokenSeguir != null) 'Authorization': 'Bearer $idTokenSeguir',
-          },
-        );
+        final r = await futuroSeguir;
         if (r.statusCode == 200) {
           final data = jsonDecode(r.body);
           final List usuarios = data['usuarios'] ?? [];
@@ -1565,7 +1804,9 @@ void dispose() {
 
       // 🔥 Ya se conoce el estado real: mostrar input y guardarlo para la próxima vez
       if (mounted && !_estadoCargado) {
+        _debugCartel('ANTES DE HABILITAR INPUT');
         setState(() => _estadoCargado = true);
+        _debugCartel('DESPUES DE HABILITAR INPUT');
       }
 
       print('>>> 🔒 [ESTADO CHAT] '
@@ -1612,133 +1853,40 @@ void dispose() {
     return texto.replaceAll('||CALIFICACION_REALIZADA||', '').trim();
   }
 
-  // 🔥 VERIFICAR SI HAY PROPUESTA PENDIENTE (solo bloquea al que propuso)
-  Future<void> _verificarPropuestaPendiente() async {
+   Future<void> _verificarPropuestaPendiente() async {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) return;
 
+    // ⚡ Actualizar sin retirar los recuadros de la pantalla.
+    await _asegurarPropuestas(actualizarPendientes: true);
+
+    if (!mounted) return;
+
+    bool hayPendiente = false;
     for (final m in _mensajes) {
       final texto = m['texto'] ?? '';
-      if (_esPropuestaEncuentro(texto)) {
-        final propuestaId = _extraerPropuestaId(texto);
-
-        String estado = 'pendiente';
-        String? usuarioPropuso;
-
-        // 🔥 Una propuesta "pendiente" en caché puede estar vieja (el otro pudo aceptar
-        // otra y esta quedó anulada): se vuelve a pedir siempre al servidor.
-        if ((_cachePropuestas[propuestaId]?['estado'] ?? 'pendiente') == 'pendiente') {
-          _cachePropuestas.remove(propuestaId);
-        }
-
-        // 🔥 SI NO ESTÁ EN CACHÉ, PEDIRLA AL SERVER
-        if (!_cachePropuestas.containsKey(propuestaId)) {
-          try {
-            final idTokenPropuesta = await FirebaseAuth.instance.currentUser?.getIdToken();
-
-            final response = await http.get(
-              Uri.parse(
-                  'https://mimarketplace-production.up.railway.app/api/encuentro/propuesta/$propuestaId'),
-              headers: {
-                if (idTokenPropuesta != null)
-                  'Authorization': 'Bearer $idTokenPropuesta',
-              },
-            );
-            if (response.statusCode == 200) {
-              final data = jsonDecode(response.body) as Map<String, dynamic>;
-              _cachePropuestas[propuestaId] = data;
-            }
-          } catch (e) {
-            print('Error al obtener propuesta: $e');
-          }
-        }
-
-        if (_cachePropuestas.containsKey(propuestaId)) {
-          final prop = _cachePropuestas[propuestaId]!;
-          estado = prop['estado'] ?? 'pendiente';
-          usuarioPropuso = prop['usuario_propone_id']?.toString();
-        }
-
-        // 🔥 Solo bloquea si YO propuse Y está pendiente
-        if (estado == 'pendiente') {
-          if (mounted) {
-            setState(() => _propuestaEncuentroPendiente = true);
-          }
-          return;
-        }
+      if (!_esPropuestaEncuentro(texto)) continue;
+      final prop = _cachePropuestas[_extraerPropuestaId(texto)];
+      final estado = prop?['estado'] ?? 'pendiente';
+      if (estado == 'pendiente') {
+        hayPendiente = true;
+        break;
       }
     }
 
     if (mounted) {
-      setState(() => _propuestaEncuentroPendiente = false);
+      setState(() => _propuestaEncuentroPendiente = hayPendiente);
     }
-    // 🔥 Persistir el caché de propuestas
-    _guardarPropuestasEnCache();
+    if (mounted) {
+      unawaited(_guardarPropuestasEnCache());
+    }
   }
 
-  // 🔥 VERIFICAR SI HAY QUE MOSTRAR BOTONES DE CONFIRMAR
-  Future<void> _verificarBotonConfirmar(String miUid) async {
-    bool mostrar = false;
-
-    // 1. ¿Hay propuesta de encuentro ACEPTADA?
-    for (final m in _mensajes) {
-      final texto = m['texto'] ?? '';
-      if (_esPropuestaEncuentro(texto)) {
-        final propuestaId = _extraerPropuestaId(texto);
-        if (!_cachePropuestas.containsKey(propuestaId)) {
-          try {
-            final idTokenPropuesta = await FirebaseAuth.instance.currentUser?.getIdToken();
-
-            final r = await http.get(
-              Uri.parse(
-                  'https://mimarketplace-production.up.railway.app/api/encuentro/propuesta/$propuestaId'),
-              headers: {
-                if (idTokenPropuesta != null)
-                  'Authorization': 'Bearer $idTokenPropuesta',
-              },
-            );
-            if (r.statusCode == 200) {
-              _cachePropuestas[propuestaId] = jsonDecode(r.body);
-            }
-          } catch (_) {}
-        }
-        final prop = _cachePropuestas[propuestaId];
-        if (prop != null && prop['estado'] == 'aceptada') {
-          mostrar = true;
-          break;
-        }
-      }
+    Future<void> _verificarBotonConfirmar(String miUid) async {
+    // Los botones verdes de Confirmar/Seguir están desactivados (siempre false)
+    if (mounted && _mostrarBotonesConfirmar) {
+      setState(() => _mostrarBotonesConfirmar = false);
     }
-
-    // 2. ¿La IA dice que el acuerdo está cerrado?
-    if (!mostrar && _analisisIA != null) {
-      // No lo sabemos desde acá, así que consultamos al server
-      try {
-        final r = await http.get(Uri.parse(
-            'https://mimarketplace-production.up.railway.app/api/conversaciones/$_conversacionIdActual'));
-        // (si no tenés ese endpoint, dejalo así por ahora)
-      } catch (_) {}
-    }
-
-    if (mounted) {
-      // 🔥 REGLA NUEVA: los botones de Confirmar/Seguir aparecen si:
-      // - Hay propuesta aceptada
-      // - Chat NO está bloqueado
-      // - Nadie dijo "seguir conversando"
-      // - Nadie dijo "cerrar trato" (porque si alguien dijo cerrar, se maneja aparte)
-      // - No está el recuadro de "cerrar trato" mostrándose
-      final resultado = mostrar &&
-                        !_chatBloqueado &&
-                        !_usuarioDecidioSeguirConversando &&  // ← ESTA LÍNEA VUELVE
-                        !_usuarioConfirmoCerrarTrato &&
-                        !_mostrarBotonesCerrarTrato &&
-                        !_esperandoConfirmacionCerrarTrato;
-      print('>>> 🔥 _verificarBotonConfirmar: resultado=$resultado (mostrar=$mostrar, bloqueado=$_chatBloqueado, decidioSeguir=$_usuarioDecidioSeguirConversando, confirmoCerrar=$_usuarioConfirmoCerrarTrato, mostrarCerrar=$_mostrarBotonesCerrarTrato, esperandoConfirmacion=$_esperandoConfirmacionCerrarTrato)');
-      setState(() {
-        _mostrarBotonesConfirmar = false;
-      });
-    }
-    // 🔥 Persistir el caché de propuestas
     _guardarPropuestasEnCache();
   }
 
@@ -2064,6 +2212,7 @@ Future<void> _obtenerFotoVendedorReal() async {
   }
 
   void _enviarMensaje() async {
+    if (_requiereNuevaPropuesta) return;
     if (_controller.text.trim().isEmpty) return;
     if (_conversacionIdActual.isEmpty) return;
 
@@ -5396,7 +5545,18 @@ final estaOcupada = horariosOcupados.contains(keyHora);
 
 
     final tarjeta = GestureDetector(
-      onTap: () => _mostrarDetallePropuesta(propuesta),
+      onTap: () {
+        // Abre al instante con lo de la caché y revalida en segundo plano
+        final idProp = propuesta['id']?.toString() ?? '';
+        if (idProp.isNotEmpty &&
+            (propuesta['estado'] ?? 'pendiente') == 'pendiente') {
+          unawaited(_obtenerPropuesta(idProp, forzar: true).then((_) {
+            if (mounted) setState(() {});
+          }));
+        }
+
+        _mostrarDetallePropuesta(propuesta);
+      },
       child: Container(
         margin: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
         decoration: BoxDecoration(
@@ -5495,6 +5655,17 @@ final estaOcupada = horariosOcupados.contains(keyHora);
     final latP = double.tryParse(propuesta['lugar_lat']?.toString() ?? '');
     final lngP = double.tryParse(propuesta['lugar_lng']?.toString() ?? '');
     if (latP != null && lngP != null) {
+      final uid = FirebaseAuth.instance.currentUser?.uid ?? '';
+      final propuestaId = propuesta['id']?.toString() ?? '';
+
+      final claveMapa =
+          'v1_${uid}_${_conversacionIdActual}_${propuestaId}_${latP}_${lngP}';
+
+      final archivoMapa = _archivosMiniaturasMapa.putIfAbsent(
+        claveMapa,
+        () => _obtenerArchivoMiniatura(claveMapa),
+      );
+
       miniaturaMapa = GestureDetector(
         onTap: () {
           Navigator.push(
@@ -5517,33 +5688,78 @@ final estaOcupada = horariosOcupados.contains(keyHora);
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  // 🔥 Mapa de fondo (se ve la miniatura)
-                  IgnorePointer(
-                    child: MapLibreMap(
-                      styleString: 'https://tiles.openfreemap.org/styles/liberty',
-                      initialCameraPosition: CameraPosition(
-                        target: LatLng(latP, lngP),
-                        zoom: 15,
-                      ),
-                      gestureRecognizers:
-                          const <Factory<OneSequenceGestureRecognizer>>{},
-                      onMapCreated: (c) => _miniMapaController = c,
-                      onStyleLoadedCallback: () async {
-                        try {
-                          final bytes = await _crearIconoPin(Colors.red);
-                          await _miniMapaController?.addImage('pin_mini', bytes);
-                        } catch (e) {
-                          debugPrint('Error pin miniatura: $e');
-                        }
-                        await _miniMapaController?.addSymbol(
-                          SymbolOptions(
-                            geometry: LatLng(latP, lngP),
-                            iconImage: 'pin_mini',
-                            iconSize: 0.35,
-                            iconAnchor: 'bottom',
+                  // ⚡ Mostrar mapa desde caché cuando esté disponible.
+                  FutureBuilder<File>(
+                    future: archivoMapa,
+                    builder: (context, snapshot) {
+                      if (!snapshot.hasData) {
+                        return const Center(
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
                           ),
                         );
-                      },
+                      }
+
+                      final archivo = snapshot.data!;
+
+                      if (archivo.existsSync()) {
+                        return Image.file(
+                          archivo,
+                          key: ValueKey(claveMapa),
+                          fit: BoxFit.cover,
+                          width: double.infinity,
+                          height: 140,
+                          gaplessPlayback: true,
+                          errorBuilder: (context, error, stackTrace) {
+                            return const Center(
+                              child: Icon(Icons.map_outlined),
+                            );
+                          },
+                        );
+                      }
+
+                      // Solo crear MapLibre si no existe una captura.
+                      return IgnorePointer(
+                        child: MapLibreMap(
+                          key: ValueKey('mapa_$claveMapa'),
+                          styleString:
+                              'https://tiles.openfreemap.org/styles/liberty',
+                          initialCameraPosition: CameraPosition(
+                            target: LatLng(latP, lngP),
+                            zoom: 15,
+                          ),
+                          gestureRecognizers:
+                              const <Factory<OneSequenceGestureRecognizer>>{},
+                          onMapCreated: (c) {
+                            _controladoresMiniaturas[claveMapa] = c;
+                            print('>>> 🗺️ [CACHE MAPA] Generando miniatura');
+                          },
+                          onStyleLoadedCallback: () async {
+                            await _guardarMiniaturaMapa(
+                              claveMapa,
+                              latP,
+                              lngP,
+                              archivo,
+                            );
+                          },
+                        ),
+                      );
+                    },
+                  ),
+
+                  // Atribución visible también en la imagen estática.
+                  const Positioned(
+                    right: 4,
+                    bottom: 3,
+                    child: IgnorePointer(
+                      child: Text(
+                        '© OpenStreetMap contributors · OpenFreeMap',
+                        style: TextStyle(
+                          fontSize: 8,
+                          color: Colors.black87,
+                          backgroundColor: Colors.white70,
+                        ),
+                      ),
                     ),
                   ),
                   // 🔥 Capa transparente ENCIMA que recibe el toque
@@ -5593,7 +5809,9 @@ final estaOcupada = horariosOcupados.contains(keyHora);
         ),
         borderRadius: BorderRadius.circular(14),
       ),
-      child: tarjetaConMapa,
+      child: RepaintBoundary(
+        child: tarjetaConMapa,
+      ),
     );
   }
   // 🔥 TARJETA DE PROPUESTA: mismo diseño (imagen del asset) desde el primer frame
@@ -5805,9 +6023,11 @@ final estaOcupada = horariosOcupados.contains(keyHora);
   }
 
   // 🔥 OBTENER PROPUESTA DEL BACKEND (con caché, sin async en la devolución)
-  Future<Map<String, dynamic>?> _obtenerPropuesta(String propuestaId) {
-    // 🔥 SI YA ESTÁ EN CACHÉ, DEVOLVER UN FUTURE YA RESUELTO
-    if (_cachePropuestas.containsKey(propuestaId)) {
+  Future<Map<String, dynamic>?> _obtenerPropuesta(
+    String propuestaId, {
+    bool forzar = false,
+  }) {
+    if (!forzar && _cachePropuestas.containsKey(propuestaId)) {
       return Future.value(_cachePropuestas[propuestaId]);
     }
 
@@ -5821,6 +6041,8 @@ final estaOcupada = horariosOcupados.contains(keyHora);
         },
       );
     }).then<Map<String, dynamic>?>((response) {
+      if (!mounted) return null;
+
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
         _cachePropuestas[propuestaId] = data;
@@ -5831,6 +6053,32 @@ final estaOcupada = horariosOcupados.contains(keyHora);
       print('Error al obtener propuesta: $e');
       return null;
     });
+  }
+
+  // ⚡ Actualizar propuestas en paralelo sin eliminar su caché.
+  Future<void> _asegurarPropuestas({
+    bool actualizarPendientes = false,
+  }) async {
+    final ids = <String>{};
+
+    for (final m in _mensajes) {
+      final t = m['texto'] ?? '';
+
+      if (_esPropuestaEncuentro(t)) {
+        ids.add(_extraerPropuestaId(t));
+      }
+    }
+
+    await Future.wait(ids.map((id) {
+      final pendiente =
+          (_cachePropuestas[id]?['estado'] ?? 'pendiente') ==
+              'pendiente';
+
+      return _obtenerPropuesta(
+        id,
+        forzar: actualizarPendientes && pendiente,
+      );
+    }));
   }
 
   // 🔥 MOSTRAR DETALLE DE LA PROPUESTA
@@ -6053,7 +6301,107 @@ final estaOcupada = horariosOcupados.contains(keyHora);
   }
 
   // 🔥 RESPONDER PROPUESTA (ACEPTAR O RECHAZAR)
+  bool _respondiendoPropuesta = false;
+
+  bool _hayPropuestaPendienteLocal() {
+    return _mensajes.any((m) {
+      final t = m['texto'] ?? '';
+      if (!_esPropuestaEncuentro(t)) return false;
+      final p = _cachePropuestas[_extraerPropuestaId(t)];
+      return (p?['estado'] ?? 'pendiente') == 'pendiente';
+    });
+  }
+
   Future<void> _responderPropuesta(String propuestaId, String accion) async {
+    if (_respondiendoPropuesta) return;
+
+    final propuesta = _cachePropuestas[propuestaId];
+
+    // Si la revalidación ya mostró que dejó de estar pendiente, no insistir
+    if (propuesta != null &&
+        (propuesta['estado'] ?? 'pendiente') != 'pendiente') {
+      if (mounted) {
+        Navigator.pop(context);
+        setState(() {});
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Esta propuesta ya no está disponible'),
+            backgroundColor: Colors.orange,
+          ),
+        );
+      }
+      return;
+    }
+
+    _respondiendoPropuesta = true;
+    final estadoAnterior = propuesta?['estado'];
+    final nuevoEstado = accion == 'aceptar' ? 'aceptada' : 'rechazada';
+
+    // ⚡ Reacción inmediata: cerrar el modal y pintar el nuevo estado
+    if (mounted) {
+      Navigator.pop(context);
+      setState(() {
+        if (propuesta != null) propuesta['estado'] = nuevoEstado;
+        _propuestaEncuentroPendiente =
+            accion == 'aceptar' ? false : _hayPropuestaPendienteLocal();
+      });
+      unawaited(_guardarEstadoBloqueo()); // para que al reentrar no quede bloqueado
+    }
+
+    try {
+      final idToken = await FirebaseAuth.instance.currentUser?.getIdToken();
+      final response = await http.put(
+        Uri.parse(
+            'https://mimarketplace-production.up.railway.app/api/encuentro/propuesta/$propuestaId/$accion'),
+        headers: {
+          if (idToken != null) 'Authorization': 'Bearer $idToken',
+        },
+      ).timeout(const Duration(seconds: 15));
+
+      if (response.statusCode != 200) {
+        throw Exception('Error ${response.statusCode}');
+      }
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(accion == 'aceptar'
+              ? AppLocalizations.of(context)!.chatProposalAcceptedNotice
+              : AppLocalizations.of(context)!.chatProposalRejected),
+          backgroundColor: accion == 'aceptar' ? Colors.green : Colors.red,
+        ),
+      );
+
+      // Sincronizar con el servidor en segundo plano, sin bloquear
+      unawaited(_guardarPropuestasEnCache());
+      unawaited(_obtenerPropuesta(propuestaId, forzar: true).then((_) {
+        if (mounted) setState(() {});
+      }));
+      unawaited(_cargarMensajes(_conversacionIdActual, forzar: true));
+    } catch (e) {
+      // ↩️ Falló: revertir lo que se pintó y resincronizar con el servidor
+      if (propuesta != null) propuesta['estado'] = estadoAnterior;
+      if (mounted) {
+        setState(() {
+          _propuestaEncuentroPendiente = _hayPropuestaPendienteLocal();
+        });
+        unawaited(_guardarEstadoBloqueo());
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(AppLocalizations.of(context)!
+                .chatMeetingCancelError(e.toString())),
+            backgroundColor: Colors.red,
+          ),
+        );
+        unawaited(_cargarMensajes(_conversacionIdActual, forzar: true));
+      }
+    } finally {
+      _respondiendoPropuesta = false;
+    }
+  }
+
+  // (versión anterior, ya sin uso: bórrala cuando confirmes que todo funciona)
+  Future<void> _responderPropuestaVieja(String propuestaId, String accion) async {
     try {
       final idToken = await FirebaseAuth.instance.currentUser?.getIdToken();
       final response = await http.put(
@@ -6681,8 +7029,21 @@ final estaOcupada = horariosOcupados.contains(keyHora);
             _esperandoConfirmacionCerrarTrato = false;
             _mostrarBotonesCerrarTrato = false;
             _quiereCerrarTrato = false;
+            _requiereNuevaPropuesta = false;
+            _mostrarAvisoNuevaPropuesta = false;
+            _esperaCerrarTratoCache = false;
+            _propuestaEncuentroPendiente = false;
+            _usuarioDecidioSeguirConversando = false;
+            _mostrarBotonesConfirmar = false;
+            _cerrarTratoForzado = false;
+            _yoAbriCerrarTrato = false;
           });
+          await _reiniciarEscudoPorCancelacion();
+
+          if (!mounted) return;
+
           _cachePropuestas.clear();
+          unawaited(_asegurarPropuestas()); // arranca ya, en paralelo con la recarga
           _guardarEstadoBloqueo();
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
@@ -8787,7 +9148,8 @@ if (_esSolicitudCalificacion(mensaje['texto'] ?? '')) {
              !_consentimientoGrabacionPendiente &&
              (_esperaCerrarTratoCache ||
               _esperandoConfirmacionCerrarTrato ||
-              (_estadoCargado && !_propuestaEncuentroPendiente)))
+              ((_estadoCargado || _inputLibreCache) &&
+ !_propuestaEncuentroPendiente)))
   SafeArea(
   top: false,
   bottom: true,
@@ -8864,7 +9226,10 @@ if (_esSolicitudCalificacion(mensaje['texto'] ?? '')) {
 
       // 🔥 INPUT (solo si NO hay botones de cerrar trato ni espera)
       // 🔥 El input se muestra si NO hay modal de decisión pendiente
-      if (_estadoCargado &&
+      if ((_estadoCargado || _inputLibreCache) &&
+          (!_requiereNuevaPropuesta ||
+           _chatBloqueado ||
+           _propuestaEncuentroPendiente) &&
           !_esperaCerrarTratoCache &&
           !_propuestaEncuentroPendiente &&
           ((!_esperandoRespuestaOtro &&
@@ -8928,7 +9293,10 @@ if (_esSolicitudCalificacion(mensaje['texto'] ?? '')) {
           isRecording: _isRecording,
           recordingTime: _recordingTime,
           mostrarMensajeCancelar: _mostrarMensajeCancelar,
-          onStart: _startRecording,
+          onStart: () async {
+            if (!_estadoCargado) return;
+            await _startRecording();
+          },
           onStop: _stopRecordingAndSend,
           onCancel: _cancelRecording,
           onDragChange: (mostrar) {
@@ -8943,7 +9311,9 @@ if (_esSolicitudCalificacion(mensaje['texto'] ?? '')) {
         if (!_isRecording) ...[
           // 🖼️ Botón imagen (círculo gris claro)
           GestureDetector(
-            onTap: _enviandoImagen ? null : _mostrarOpcionesImagen,
+            onTap: (_enviandoImagen || !_estadoCargado)
+                ? null
+                : _mostrarOpcionesImagen,
             child: Container(
               width: 44,
               height: 44,
@@ -8975,6 +9345,7 @@ if (_esSolicitudCalificacion(mensaje['texto'] ?? '')) {
                 border: Border.all(color: const Color(0xFFE3EAF5)),
               ),
               child: TextField(
+                enabled: _estadoCargado || _inputLibreCache,
                 controller: _controller,
                 minLines: 1,
                 maxLines: 5,
@@ -8994,7 +9365,9 @@ if (_esSolicitudCalificacion(mensaje['texto'] ?? '')) {
           ),
           // ➤ Botón enviar (círculo azul con degradado)
           GestureDetector(
-            onTap: _enviandoImagen ? null : _enviarMensaje,
+            onTap: (_enviandoImagen || !_estadoCargado)
+                ? null
+                : _enviarMensaje,
             child: Container(
               width: 48,
               height: 48,

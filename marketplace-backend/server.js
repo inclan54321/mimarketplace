@@ -16948,7 +16948,15 @@ app.get('/api/encuentro/agendado/:conversacion_id', verificarTokenFirebase, asyn
 });
 
 // CANCELAR ENCUENTRO (con regla de 1 hora mínima + desbloqueo de chat)
-app.post('/api/encuentro/cancelar/:id', verificarTokenFirebase, async (req, res) => {
+        // 🔥 Reiniciar el escudo de seguridad para AMBOS usuarios.
+        await cliente.query(
+            `DELETE FROM escudos_conversacion
+             WHERE conversacion_id = $1`,
+            [enc.conversacion_id]
+        );
+
+        // 🔥 Borrar confirmaciones de cerrar trato
+        await cliente.query( verificarTokenFirebase, async (req, res) => {
     let cliente;
     let transaccionActiva = false;
 
