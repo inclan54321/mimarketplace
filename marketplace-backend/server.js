@@ -8459,7 +8459,7 @@ app.post('/api/productos/:id/impulsar', verificarTokenFirebase, async (req, res)
   }
 });
 
-app.get('/api/productos/:id', rateLimitProducto, async (req, res) => {
+app.get('/api/productos/:id', rateLimitProducto, verificarTokenOpcional, async (req, res) => {
     try {
         const { id } = req.params;
         console.log('>>> ID RECIBIDO EN GET /api/productos/:id:', id);
@@ -8470,8 +8470,17 @@ app.get('/api/productos/:id', rateLimitProducto, async (req, res) => {
              FROM productos_app p
              LEFT JOIN usuarios u ON p.vendedor_id = u.uid
              WHERE p.id = $1
-               AND p.estado IS DISTINCT FROM 'privado'`,
-            [id]
+               AND p.estado IS DISTINCT FROM 'privado'
+               AND (
+                   p.vendedor_id = $2
+                   OR NOT EXISTS (
+                       SELECT 1
+                       FROM suspensiones_usuarios s
+                       WHERE s.usuario_id = p.vendedor_id
+                         AND s.fin > NOW()
+                   )
+               )`,
+            [id, req.usuarioAutenticado || null]
         );
         
         console.log('>>> RESULTADOS ENCONTRADOS:', result.rows.length);
@@ -8594,7 +8603,7 @@ app.get('/api/productos', rateLimitProductos, verificarTokenOpcional, async (req
 });
 
 
-app.get('/api/productos/vendedor/:vendedor_id', rateLimitVendedor, async (req, res) => {
+app.get('/api/productos/vendedor/:vendedor_id', rateLimitVendedor, verificarTokenOpcional, async (req, res) => {
     try {
         const { vendedor_id } = req.params;
         const result = await pool.query(
@@ -8605,13 +8614,16 @@ app.get('/api/productos/vendedor/:vendedor_id', rateLimitVendedor, async (req, r
                AND p.estado_moderacion = 'aprobado'
                AND p.estado IS DISTINCT FROM 'privado'
                AND COALESCE(p.vendido, FALSE) = FALSE
-               AND NOT EXISTS (
-                   SELECT 1
-                   FROM suspensiones_usuarios s
-                   WHERE s.usuario_id = p.vendedor_id
-                     AND s.fin > NOW()
+               AND (
+                   p.vendedor_id = $2
+                   OR NOT EXISTS (
+                       SELECT 1
+                       FROM suspensiones_usuarios s
+                       WHERE s.usuario_id = p.vendedor_id
+                         AND s.fin > NOW()
+                   )
                )`,
-            [vendedor_id]
+            [vendedor_id, req.usuarioAutenticado || null]
         );
         res.json(result.rows);
     } catch (error) {
@@ -14059,9 +14071,17 @@ CRITERIOS:
 // ============================================================
 // 🔥 OBTENER PRODUCTOS CADUCADOS DE UN USUARIO
 // ============================================================
-app.get('/api/productos/caducados/:usuario_id', async (req, res) => {
+app.get('/api/productos/caducados/:usuario_id', verificarTokenFirebase, async (req, res) => {
     try {
         const { usuario_id } = req.params;
+
+        if (usuario_id !== req.usuarioAutenticado) {
+            return res.status(403).json({
+                error: 'No autorizado para consultar estos productos',
+                codigo: 'UID_NO_COINCIDE'
+            });
+        }
+
         const result = await pool.query(
             'SELECT * FROM productos_app WHERE vendedor_id = $1 AND estado = $2 ORDER BY fecha_expiracion DESC',
             [usuario_id, 'caducado']
