@@ -5522,6 +5522,18 @@ cron.schedule('* * * * *', async () => {
             [tardanza.id]
         );
 
+        await cliente.query(
+            `INSERT INTO alertas
+                (usuario_id, producto_id,
+                 encuentro_id, mensaje, tipo, fecha)
+             VALUES ($1, 0, $2, $3, 'tardanza', NOW())`,
+            [
+                tardanza.usuario_id,
+                tardanza.encuentro_id,
+                '⏰ Se registró una llegada tardía. Debés verificar tu identidad al menos 5 minutos antes de la hora programada del encuentro.'
+            ]
+        );
+
         await cliente.query('COMMIT');
 
         if (generarAdvertencia) {
@@ -15900,6 +15912,40 @@ app.put('/api/encuentro/propuesta/:id/aceptar', verificarTokenFirebase, async (r
                 ]
             );
             console.log(`>>> 📥 Alerta de propuesta aceptada para ${propuesta.usuario_propone_id}`);
+
+            // 🔥 PUSH: propuesta de encuentro aceptada
+            try {
+                const tk = await pool.query(
+                    'SELECT fcm_token FROM usuarios WHERE uid = $1',
+                    [propuesta.usuario_propone_id]
+                );
+
+                const token = tk.rows[0]?.fcm_token;
+
+                if (token) {
+                    const { getMessaging } = require('firebase-admin/messaging');
+
+                    await getMessaging().send({
+                        token,
+                        notification: {
+                            title: '✅ Propuesta de encuentro aceptada',
+                            body: `${nombreQuien} aceptó tu propuesta de encuentro. Entra al chat para continuar.`,
+                        },
+                        data: {
+                            tipo: 'propuesta_aceptada',
+                            conversacionId: conversacionId.toString(),
+                            propuesta_id: id.toString(),
+                        },
+                    });
+
+                    console.log('>>> 📨 Push propuesta aceptada enviada');
+                }
+            } catch (e) {
+                console.error(
+                    '>>> ❌ Error push propuesta aceptada:',
+                    e.message
+                );
+            }
         } catch (e) {
             console.error('>>> ❌ Error al crear alerta de aceptación:', e.message);
         }
@@ -16438,6 +16484,51 @@ async function finalizarTratoConEncuentroValido(conversacionId) {
         console.log(
             `>>> ✅ [CERRAR TRATO] Encuentro válido agendado: ${encuentro.id}`
         );
+
+        // 🔥 PUSH: encuentro confirmado para ambos usuarios
+        try {
+            const tokens = await pool.query(
+                `SELECT DISTINCT fcm_token
+                 FROM usuarios
+                 WHERE uid IN ($1, $2)
+                   AND fcm_token IS NOT NULL
+                   AND fcm_token <> ''`,
+                [conv.usuario1_id, conv.usuario2_id]
+            );
+
+            const { getMessaging } = require('firebase-admin/messaging');
+
+            await Promise.allSettled(
+                tokens.rows.map(async ({ fcm_token }) => {
+                    try {
+                        await getMessaging().send({
+                            token: fcm_token,
+                            notification: {
+                                title: '🤝 Trato cerrado',
+                                body: `Tu encuentro ha sido confirmado para el ${fechaTxt}. Revisa los detalles en la aplicación.`,
+                            },
+                            data: {
+                                tipo: 'trato_cerrado',
+                                conversacionId: conversacionId.toString(),
+                                encuentro_id: encuentro.id.toString(),
+                            },
+                        });
+
+                        console.log('>>> 📨 Push trato cerrado enviada');
+                    } catch (e) {
+                        console.error(
+                            '>>> ❌ Error enviando push trato cerrado:',
+                            e.message
+                        );
+                    }
+                })
+            );
+        } catch (e) {
+            console.error(
+                '>>> ❌ Error push encuentro confirmado:',
+                e.message
+            );
+        }
 
         global.broadcast(conversacionId, {
             tipo: 'estado_cambio',
