@@ -15,6 +15,44 @@ class _VerificadosScreenState extends State<VerificadosScreen> {
   final TextEditingController _telefonoController = TextEditingController();
   bool _enviando = false;
   bool _enviado = false;
+  late Future<bool> _estadoVerificacion;
+
+  @override
+  void initState() {
+    super.initState();
+    _estadoVerificacion = _consultarVerificacion();
+  }
+
+  Future<bool> _consultarVerificacion() async {
+    final usuario = FirebaseAuth.instance.currentUser;
+    if (usuario == null) {
+      throw StateError('No hay una sesión activa');
+    }
+
+    final token = await usuario.getIdToken();
+    if (token == null || token.isEmpty) {
+      throw StateError('No se pudo obtener el token');
+    }
+
+    final respuesta = await http.get(
+      Uri.https(
+        'mimarketplace-production.up.railway.app',
+        '/api/usuarios/${usuario.uid}/verificado',
+      ),
+      headers: {'Authorization': 'Bearer $token'},
+    );
+
+    if (respuesta.statusCode != 200) {
+      throw StateError('No se pudo consultar el estado de verificación');
+    }
+
+    final datos = jsonDecode(respuesta.body);
+    if (datos is! Map<String, dynamic> || datos['verificado'] is! bool) {
+      throw const FormatException('Respuesta de verificación inválida');
+    }
+
+    return datos['verificado'] == true;
+  }
 
   final String _numeroSinpe = '87295743';
   final String _montoSinpe = '₡1';
@@ -86,7 +124,47 @@ class _VerificadosScreenState extends State<VerificadosScreen> {
         foregroundColor: Colors.white,
         elevation: 0,
       ),
-      body: _enviado ? _buildExito(l10n) : _buildFormulario(l10n),
+      body: FutureBuilder<bool>(
+        future: _estadoVerificacion,
+        builder: (context, snapshot) {
+          if (snapshot.connectionState != ConnectionState.done) {
+            return const Center(child: CircularProgressIndicator());
+          }
+
+          if (snapshot.hasError) {
+            return Center(
+              child: TextButton(
+                onPressed: () {
+                  setState(() {
+                    _estadoVerificacion = _consultarVerificacion();
+                  });
+                },
+                child: const Text(
+                  'No se pudo consultar la verificación. Reintentar',
+                ),
+              ),
+            );
+          }
+
+          if (snapshot.data == true) {
+            return const Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.verified, color: Color(0xFF1DA1F2), size: 72),
+                  SizedBox(height: 16),
+                  Text(
+                    'Tu cuenta ya está verificada',
+                    style: TextStyle(color: Colors.white, fontSize: 20),
+                  ),
+                ],
+              ),
+            );
+          }
+
+          return _enviado ? _buildExito(l10n) : _buildFormulario(l10n);
+        },
+      ),
     );
   }
 

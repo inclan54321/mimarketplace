@@ -2020,7 +2020,7 @@ app.post(
                     'manual',
                     $5,
                     CASE
-                        WHEN $5::text = 'aprobado'
+                        WHEN $6::boolean
                         THEN NOW()
                         ELSE NULL
                     END
@@ -2031,7 +2031,8 @@ app.post(
                 regla.categoria,
                 regla.contexto,
                 regla.tipo_coincidencia,
-                regla.estado
+                regla.estado,
+                regla.estado === 'aprobado'
             ]);
 
             console.log(
@@ -2099,7 +2100,7 @@ app.patch(
                     tipo_coincidencia = $5,
                     estado = $6,
                     fecha_validacion = CASE
-                        WHEN $6::text = 'aprobado'
+                        WHEN $7::boolean
                         THEN NOW()
                         ELSE NULL
                     END
@@ -2111,7 +2112,8 @@ app.patch(
                 regla.categoria,
                 regla.contexto,
                 regla.tipo_coincidencia,
-                regla.estado
+                regla.estado,
+                regla.estado === 'aprobado'
             ]);
 
             if (resultado.rowCount === 0) {
