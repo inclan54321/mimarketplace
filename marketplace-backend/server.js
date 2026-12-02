@@ -4241,6 +4241,42 @@ async function registrarEquivalenciasDiccionario(items, origen = 'chat') {
     return resultado.rowCount;
 }
 
+app.get(
+    '/api/detector/equivalencias-busqueda',
+    verificarTokenDetector,
+    async (req, res) => {
+        res.setHeader('Cache-Control', 'no-store');
+
+        const pagina = Number(req.query.pagina ?? 1);
+        if (!Number.isSafeInteger(pagina) || pagina < 1 || pagina > 10000) {
+            return res.status(400).json({ error: 'Página inválida' });
+        }
+
+        const porPagina = 50;
+
+        try {
+            const resultado = await pool.query(
+                `SELECT termino_original, termino_normalizado, contexto,
+                        estado, ultima_deteccion
+                 FROM embeddings.diccionario
+                 WHERE origen = 'marketplace'
+                 ORDER BY ultima_deteccion DESC NULLS LAST,
+                          termino_original, termino_normalizado, contexto
+                 LIMIT $1 OFFSET $2`,
+                [porPagina + 1, (pagina - 1) * porPagina]
+            );
+
+            return res.json({
+                equivalencias: resultado.rows.slice(0, porPagina),
+                hay_mas: resultado.rows.length > porPagina
+            });
+        } catch (error) {
+            console.error('[DICCIONARIO BUSQUEDA] Error al listar:', error.code || error.name);
+            return res.status(500).json({ error: 'No se pudieron cargar las equivalencias' });
+        }
+    }
+);
+
 async function consultarEquivalenciasDiccionario(termino) {
 
     const original = validarTerminoDiccionario(
