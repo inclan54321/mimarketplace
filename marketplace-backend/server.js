@@ -1983,6 +1983,41 @@ app.get(
     }
 );
 
+// BÚSQUEDA DE FACEBOOK PARA EL RECOLECTOR DE LA PC
+let busquedaFacebookPendiente = null;
+
+app.post('/api/detector/facebook/busqueda-pc', verificarTokenDetector, (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+
+    const consulta = typeof req.body?.consulta === 'string'
+        ? req.body.consulta.trim()
+        : '';
+
+    if (consulta.length < 2 || consulta.length > 160 || /[\u0000-\u001f\u007f]/.test(consulta)) {
+        return res.status(400).json({ error: 'Consulta inválida' });
+    }
+
+    busquedaFacebookPendiente = {
+        consulta,
+        vence: Date.now() + 60_000
+    };
+
+    return res.status(202).json({ estado: 'pendiente' });
+});
+
+app.post('/api/detector/facebook/consumir-busqueda-pc', verificarTokenFacebook, (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+
+    const pendiente = busquedaFacebookPendiente;
+    busquedaFacebookPendiente = null;
+
+    if (!pendiente || pendiente.vence <= Date.now()) {
+        return res.status(204).end();
+    }
+
+    return res.json({ consulta: pendiente.consulta });
+});
+
 // AGREGAR REGLA MANUAL
 
 app.post(
