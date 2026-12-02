@@ -8206,6 +8206,7 @@ async function proponerEquivalenciasBusqueda(termino) {
         if (existente.rows.length > 0) return;
 
         ultimaGeneracionEquivalenciasBusqueda = Date.now();
+        console.log('[DICCIONARIO BUSQUEDA] Llamando a DeepSeek:', original);
 
         const respuesta = await axios.post(
             'https://api.deepseek.com/v1/chat/completions',
