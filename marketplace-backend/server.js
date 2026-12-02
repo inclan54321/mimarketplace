@@ -4033,19 +4033,7 @@ function validarEquivalenciaComercial(original, normalizado, item) {
         return false;
     }
 
-    // No permitir pérdida o modificación de números.
-    // Protege parcialmente capacidades y modelos.
-    const numeros = texto =>
-        (texto.match(/\d+/g) || []).sort().join('|');
 
-    const numerosOriginal = original.match(/\d+/g) || [];
-    const numerosNormalizado = normalizado.match(/\d+/g) || [];
-
-    if (!numerosOriginal.every(
-        numero => numerosNormalizado.includes(numero)
-    )) {
-        return false;
-    }
 
     // Evitar marcadores de información personal.
     const marcadores =
@@ -8260,7 +8248,7 @@ Responde solo JSON con este formato:
         const datos = JSON.parse(choice.message.content);
         if (!Array.isArray(datos?.variantes)) return;
 
-        const numerosOriginales = original.match(/\d+/g) || [];
+
         const vistos = new Set();
         const equivalencias = [];
 
@@ -8272,10 +8260,7 @@ Responde solo JSON con este formato:
                 continue;
             }
 
-            const numerosVariante = normalizado.match(/\d+/g) || [];
-            if (!numerosOriginales.every(numero => numerosVariante.includes(numero))) {
-                continue;
-            }
+
 
             vistos.add(normalizado);
             equivalencias.push({
