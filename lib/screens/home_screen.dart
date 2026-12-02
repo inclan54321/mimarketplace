@@ -36,8 +36,7 @@ class _HomeScreenState extends State<HomeScreen>
   String _busqueda = '';
 
   // 🔎 CONTROL DEL BUSCADOR HÍBRIDO
-  Timer? _timerBusquedaTextual;
-  Timer? _timerBusquedaSemantica;
+
 
   int _versionBusqueda = 0;
 
@@ -616,8 +615,7 @@ Future<void> _cargarProductosDestacados() async {
 
   void _cambiarBusqueda(String value) {
 
-    _timerBusquedaTextual?.cancel();
-    _timerBusquedaSemantica?.cancel();
+
 
     final version = ++_versionBusqueda;
     final consulta = value.trim();
@@ -643,44 +641,11 @@ Future<void> _cargarProductosDestacados() async {
       return;
     }
 
-    // 🔎 Búsqueda textual rápida.
-    _timerBusquedaTextual = Timer(
-      const Duration(milliseconds: 300),
-      () {
-        unawaited(
-          _ejecutarBusqueda(
-            consulta,
-            version,
-            semantica: false,
-          ),
-        );
-      },
-    );
+    unawaited(_ejecutarBusqueda(consulta, version, semantica: false));
 
-    // 🧠 Búsqueda semántica después de escribir.
     if (consulta.length >= 3) {
-
-      _timerBusquedaSemantica = Timer(
-        const Duration(milliseconds: 1200),
-        () {
-
-          if (!_busquedaVigente(version)) {
-            return;
-          }
-
-          unawaited(
-            _ejecutarBusqueda(
-              consulta,
-              version,
-              semantica: true,
-            ),
-          );
-
-          unawaited(
-            _registrarBusqueda(consulta, version),
-          );
-        },
-      );
+      unawaited(_ejecutarBusqueda(consulta, version, semantica: true));
+      unawaited(_registrarBusqueda(consulta, version));
     }
   }
 
@@ -1372,7 +1337,18 @@ Future<void> _cargarProductosDestacados() async {
                         padding: const EdgeInsets.symmetric(horizontal: 16),
                         child: Row(
                           children: [
-                            const Icon(Icons.search, color: Color.fromARGB(255, 0, 0, 0), size: 20),
+                            IconButton(
+                              icon: const Icon(
+                                Icons.search,
+                                color: Colors.black87,
+                                size: 20,
+                              ),
+                              tooltip: AppLocalizations.of(context)!.buscarProductos,
+                              onPressed: () {
+                                FocusScope.of(context).unfocus();
+                                _cambiarBusqueda(_busquedaController.text);
+                              },
+                            ),
                             const SizedBox(width: 8),
                             Expanded(
                               child: TextField(
@@ -1385,10 +1361,15 @@ Future<void> _cargarProductosDestacados() async {
                                   isDense: true,
                                   contentPadding: const EdgeInsets.symmetric(vertical: 8),
                                 ),
-                                  onChanged: _cambiarBusqueda,
+                                  textInputAction: TextInputAction.search,
+                                  onChanged: (_) => setState(() {}),
+                                  onSubmitted: (value) {
+                                    FocusScope.of(context).unfocus();
+                                    _cambiarBusqueda(value);
+                                  },
                               ),
                             ),
-                            if (_busqueda.isNotEmpty)
+                            if (_busquedaController.text.isNotEmpty || _busqueda.isNotEmpty)
                               IconButton(
                                 icon: const Icon(Icons.clear, color: Colors.grey, size: 20),
                                 onPressed: () {
@@ -2217,8 +2198,7 @@ memCacheWidth: 768,
     _timerActividadDiaria?.cancel();
     _timerPrecargaAnuncio?.cancel();
 
-    _timerBusquedaTextual?.cancel();
-    _timerBusquedaSemantica?.cancel();
+
 
     _versionBusqueda++;
 
