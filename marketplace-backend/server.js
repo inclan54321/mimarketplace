@@ -8208,8 +8208,16 @@ async function proponerEquivalenciasBusqueda(termino) {
                     {
                         role: 'system',
                         content: `Analiza un término de búsqueda de productos en Costa Rica.
-Devuelve hasta tres variantes: un sinónimo directo y dos subcategorías
-mutuamente excluyentes cuando exista una división comercial útil.
+Para una consulta que identifica un producto general, devuelve exactamente
+tres variantes cuando exista un par de subcategorías útil:
+1. Un sinónimo directo del producto.
+2. Una primera subcategoría comercial.
+3. Una segunda subcategoría mutuamente excluyente con la primera.
+
+Ejemplo: "moledora de cafe" -> "molinillo de café",
+"molino manual de café" y "molino eléctrico de café".
+Busca un par válido antes de devolver solo el sinónimo. Devuelve menos
+de tres únicamente si no puedes proponer un par que respete el pedido.
 Elige las subcategorías según el contexto del término. Si deja abierto
 un criterio, puedes proponer dos tipos plausibles que respeten el pedido.
 Conserva marca, modelo, capacidad, dimensiones y requisitos explícitos.
@@ -8247,6 +8255,14 @@ Responde solo JSON con este formato:
 
         const datos = JSON.parse(choice.message.content);
         if (!Array.isArray(datos?.variantes)) return;
+
+        console.log('[DICCIONARIO BUSQUEDA] Variantes devueltas:', {
+            cantidad: datos.variantes.length,
+            variantes: datos.variantes.slice(0, 3).map(item => ({
+                nombre: validarTerminoDiccionario(item?.termino_normalizado),
+                validadaPorIA: item?.validacion_exacta === true
+            }))
+        });
 
 
         const vistos = new Set();
