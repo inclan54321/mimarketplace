@@ -15998,6 +15998,56 @@ app.post('/api/encuentro/proponer', verificarTokenFirebase, bloquearSiSuspendido
             estado: 'propuesta_encuentro',
         });
 
+        const receptorPropuesta =
+            convData.usuario1_id === req.usuarioAutenticado
+                ? convData.usuario2_id
+                : convData.usuario1_id;
+
+        if (!esParejaDemoGoogle(req.usuarioAutenticado, receptorPropuesta)) {
+            try {
+                const usuariosAviso = await pool.query(
+                    `SELECT uid, nombre, fcm_token
+                     FROM usuarios
+                     WHERE uid IN ($1, $2)`,
+                    [req.usuarioAutenticado, receptorPropuesta]
+                );
+
+                const proponente = usuariosAviso.rows.find(
+                    (usuario) => usuario.uid === req.usuarioAutenticado
+                );
+                const receptor = usuariosAviso.rows.find(
+                    (usuario) => usuario.uid === receptorPropuesta
+                );
+                const mensaje = `${proponente?.nombre || 'El otro usuario'} te propuso un encuentro. Abrí el chat para revisar la propuesta.`;
+
+                await pool.query(
+                    `INSERT INTO alertas
+                        (usuario_id, producto_id, mensaje, tipo, fecha)
+                     VALUES ($1, 0, $2, 'propuesta_encuentro', NOW())`,
+                    [receptorPropuesta, mensaje]
+                );
+
+                if (receptor?.fcm_token) {
+                    const { getMessaging } = require('firebase-admin/messaging');
+                    getMessaging().send({
+                        token: receptor.fcm_token,
+                        notification: {
+                            title: 'Propuesta de encuentro',
+                            body: mensaje
+                        },
+                        data: {
+                            tipo: 'propuesta_encuentro',
+                            conversacionId: String(conversacion_id)
+                        }
+                    }).catch((error) => {
+                        console.error('>>> Error enviando push de propuesta:', error.message);
+                    });
+                }
+            } catch (error) {
+                console.error('>>> Error guardando aviso de propuesta:', error.message);
+            }
+        }
+
         console.log(`>>> 📅 Propuesta de encuentro creada: ${result.rows[0].id}`);
         res.status(201).json({ success: true, propuesta: result.rows[0] });
     } catch (error) {

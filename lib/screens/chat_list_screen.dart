@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:http/http.dart' as http;
 import 'dart:async';
 import 'dart:convert';
@@ -17,7 +18,7 @@ class ChatListScreen extends StatefulWidget {
 }
 
 class _ChatListScreenState extends State<ChatListScreen>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   List<Map<String, dynamic>> _conversaciones = [];
   List<Map<String, dynamic>> _agenda = [];
   List<Map<String, dynamic>> _encuentrosSemana = [];
@@ -38,22 +39,68 @@ class _ChatListScreenState extends State<ChatListScreen>
     _cargarAgenda();
     _cargarEncuentrosSemana();
 
-    _timerBandeja = Timer.periodic(const Duration(seconds: 2), (timer) {
+    WidgetsBinding.instance.addObserver(this);
+    _avisosDeChat = FirebaseMessaging.onMessage.listen((mensaje) {
+      final conversacionId = mensaje.data['conversacionId'];
+      final tipo = mensaje.data['tipo'];
+      if (conversacionId == null || (tipo != 'texto' && tipo != 'imagen')) {
+        return;
+      }
+
+      _programarActualizacionBandeja();
+    });
+  }
+
+  bool _pestanaChatsActiva = false;
+  bool _visibilidadChatsInicializada = false;
+  StreamSubscription<RemoteMessage>? _avisosDeChat;
+
+  void _programarActualizacionBandeja() {
+    if (!mounted || !_pestanaChatsActiva) return;
+
+    _timerBandeja?.cancel();
+    _timerBandeja = Timer(const Duration(milliseconds: 200), () {
       if (!mounted ||
-          _isLoading ||
+          !_pestanaChatsActiva ||
           _tabController.index != 0 ||
           WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
           ModalRoute.of(context)?.isCurrent != true) {
         return;
       }
 
-      // La revisión completa periódica también refresca los encuentros.
-      unawaited(_cargarConversaciones(soloSiCambio: timer.tick % 15 != 0));
+      unawaited(_cargarConversaciones());
     });
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final estabaActiva = _pestanaChatsActiva;
+    _pestanaChatsActiva = TickerMode.of(context);
+
+    if (!_visibilidadChatsInicializada) {
+      _visibilidadChatsInicializada = true;
+      return;
+    }
+
+    if (!estabaActiva && _pestanaChatsActiva) {
+      _programarActualizacionBandeja();
+    } else if (!_pestanaChatsActiva) {
+      _timerBandeja?.cancel();
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _programarActualizacionBandeja();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _avisosDeChat?.cancel();
     _timerBandeja?.cancel();
     _tabController.dispose();
     _busquedaAgendaController.dispose();
