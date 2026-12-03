@@ -830,13 +830,26 @@ Para cada título:
    drogas, armas, animales vivos, artículos eróticos,
    equipo médico, celulares y consolas de videojuegos.
 8. No devuelvas nombres personales ni datos de contacto.
-9. Identifica hasta cuatro equivalencias comerciales
-   estrictas por producto.
-10. Cada termino_original debe aparecer literalmente
-    en el título recibido.
-11. Los términos deben ser intercambiables en ambas
-    direcciones.
-12. No confundas productos relacionados con equivalentes.
+9. Devuelve hasta tres variantes por producto permitido:
+   un sinónimo directo y dos subcategorías mutuamente
+   excluyentes cuando exista una división comercial útil.
+10. Usa el mismo termino_original en las tres variantes.
+    Debe ser la frase que identifica el producto tal como
+    aparece en el título recibido, sin corregirla en ese campo.
+11. Prioriza el contexto del título. Para las dos subcategorías,
+    elige un solo criterio y dos valores que no puedan
+    aplicarse al mismo artículo bajo ese criterio.
+    Si el título deja ese criterio abierto, puedes proponer
+    dos opciones plausibles compatibles con lo anunciado.
+    Si el título ya fija un valor, consérvalo y usa otro
+    criterio si existe una división útil.
+12. Mantén la dirección termino_original -> termino_normalizado.
+    Conserva marca, modelo, capacidad, dimensiones y demás
+    características explícitas. Omite accesorios, repuestos,
+    productos distintos y variantes repetidas.
+    Si no hay un par útil, devuelve solo el sinónimo si existe.
+    Usa validacion_exacta: true solo si la variante cumple
+    estas reglas.
 13. Conserva los identificadores originales.
 14. Incluye siempre un campo motivo con una explicación
     breve y concreta de la decisión.
@@ -852,12 +865,24 @@ Devuelve exclusivamente JSON:
             "id": 0,
             "permitido": true,
             "motivo": "Producto comercial identificado claramente",
-            "nombre_normalizado": "estante para Hot Wheels",
+            "nombre_normalizado": "lavadora",
             "equivalencias": [
                 {
-                    "termino_original": "estante",
-                    "termino_normalizado": "exhibidor",
-                    "contexto": "carros de colección",
+                    "termino_original": "lavadora",
+                    "termino_normalizado": "máquina para lavar ropa",
+                    "contexto": "lavado de ropa",
+                    "validacion_exacta": true
+                },
+                {
+                    "termino_original": "lavadora",
+                    "termino_normalizado": "lavadora de carga frontal",
+                    "contexto": "lavado de ropa",
+                    "validacion_exacta": true
+                },
+                {
+                    "termino_original": "lavadora",
+                    "termino_normalizado": "lavadora de carga superior",
+                    "contexto": "lavado de ropa",
                     "validacion_exacta": true
                 }
             ]
@@ -1127,7 +1152,7 @@ Devuelve exclusivamente JSON:
 
                     for (
                         const equivalencia
-                        of item.equivalencias.slice(0, 4)
+                        of item.equivalencias.slice(0, 3)
                     ) {
 
                         if (!equivalencia) continue;
@@ -4265,6 +4290,11 @@ app.get(
                  LIMIT $1 OFFSET $2`,
                 [porPagina + 1, (pagina - 1) * porPagina]
             );
+
+            console.log('[DETECTOR EQUIVALENCIAS]', {
+                pagina,
+                filas: Math.min(resultado.rows.length, porPagina)
+            });
 
             return res.json({
                 equivalencias: resultado.rows.slice(0, porPagina),

@@ -38,10 +38,6 @@ class _AlertasScreenState extends State<AlertasScreen> {
     // 🔥 Mostrar caché para no ver pantalla vacía mientras carga
     if (_alertasCache != null) {
       _alertas = List.from(_alertasCache!);
-      if (_estadosCache != null) {
-        _estadosVerificacion.addAll(_estadosCache!);
-      }
-      _isLoading = false;
     }
     // 🔥 PERO siempre pedir al backend. Si hay algo nuevo, el setState lo pinta.
     _cargarAlertas();
@@ -91,27 +87,20 @@ class _AlertasScreenState extends State<AlertasScreen> {
 
         debugPrint('>>> 🔔 Alertas recibidas: ${nuevas.length} para ${user.uid}');
 
-        // 🔥 PINTAR PRIMERO (rápido), sin esperar verificaciones
-        final listaAnterior = _alertas;
-        _alertas = nuevas;
+        if (!mounted) return;
 
-        final cambio = _isLoading ||
-            listaAnterior.length != nuevas.length ||
-            (nuevas.isNotEmpty &&
-                (listaAnterior.isEmpty || listaAnterior.first['id'] != nuevas.first['id']));
+        setState(() {
+          _alertas = nuevas;
+        });
 
-        if (mounted) {
-          setState(() {
-            _alertas = nuevas;
-            _isLoading = false;
-          });
-        }
-
-        // 🔥 Verificaciones en segundo plano: no bloquean el pintado
-        _cargarEstadosVerificacion(silencioso: false);
+        await _cargarEstadosVerificacion(silencioso: true);
+        if (!mounted) return;
 
         _alertasCache = List.from(_alertas);
-        _estadosCache = Map.from(_estadosVerificacion);
+
+        setState(() {
+          _isLoading = false;
+        });
 
         // 🔥 Marcar todas como leídas (fire and forget: no bloquea la UI)
         FirebaseAuth.instance.currentUser?.getIdToken().then((idTokenMarcar) {
@@ -288,14 +277,29 @@ class _AlertasScreenState extends State<AlertasScreen> {
   }
 
   Widget _buildBotonVerificacion({required int encuentroId}) {
-    // 🔥 Forzar recarga del estado si no está o es viejo
-    if (!_estadosVerificacion.containsKey(encuentroId)) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        _cargarEstadosVerificacion(silencioso: true);
-      });
-    }
-
     final estado = _estadosVerificacion[encuentroId];
+
+    if (estado == null) {
+      if (!_isLoading) {
+        return const Text('Estado del encuentro no disponible');
+      }
+
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 8),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              width: 16,
+              height: 16,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+            SizedBox(width: 8),
+            Flexible(child: Text('Verificando estado del encuentro…')),
+          ],
+        ),
+      );
+    }
     final estadoEnc = estado?['estado_encuentro'];
     final encuentroCaducado = estado?['encuentro_caducado'] == true ||
         estadoEnc == 'cancelado' ||
