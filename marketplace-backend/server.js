@@ -5569,6 +5569,29 @@ cron.schedule('* * * * *', async () => {
 
         const tardanza = pendientes.rows[0];
 
+        if (tardanza.usuario_id === UID_GOOGLE_DEMO ||
+            tardanza.usuario_id === UID_CONTRAPARTE_GOOGLE_DEMO) {
+            const { rows } = await cliente.query(
+                `SELECT usuario1_id, usuario2_id
+                 FROM encuentros_agendados
+                 WHERE id = $1`,
+                [tardanza.encuentro_id]
+            );
+
+            const encuentro = rows[0];
+            if (encuentro &&
+                esParejaDemoGoogle(encuentro.usuario1_id, encuentro.usuario2_id)) {
+                await cliente.query(
+                    `UPDATE eventos_tardanza
+                     SET contabilizado = TRUE
+                     WHERE id = $1`,
+                    [tardanza.id]
+                );
+                await cliente.query('COMMIT');
+                return;
+            }
+        }
+
         await cliente.query(
             `SELECT pg_advisory_xact_lock(
                 hashtextextended($1::text, 0)
@@ -6222,8 +6245,13 @@ cron.schedule('* * * * *', async () => {
         for (const enc of marcadosNoPresentado.rows) {
             console.log(`>>> 🚫 Encuentro ${enc.id} marcado como no_presentado`);
 
-            // 🔥 FIX: CONTABILIZAR AUSENCIA PARA CADA USUARIO
-            for (const uid of [enc.usuario1_id, enc.usuario2_id]) {
+            // Los encuentros de demostración no generan sanciones por ausencia.
+            const usuariosParaContabilizar =
+                esParejaDemoGoogle(enc.usuario1_id, enc.usuario2_id)
+                    ? []
+                    : [enc.usuario1_id, enc.usuario2_id];
+
+            for (const uid of usuariosParaContabilizar) {
                 try {
                     const yaContado = await pool.query(
                         `SELECT 1 FROM asistencia_contada 
@@ -15338,7 +15366,11 @@ const PRODUCTO_REVISION_GOOGLE = 44;
 const MENSAJE_COMPRA_REVISION_ANTERIOR =
     'Hola, quiero comprar este artículo. Activé el Escudo de Seguridad.';
 const MENSAJE_COMPRA_REVISION =
-    'Hola, quiero comprar este artículo. Ya activé el Escudo de Seguridad. Por favor, aceptalo y tocá «Proponer encuentro». Cuando yo acepte la propuesta, tocá «Cerrar trato».';
+    'Hola, quiero comprar este artículo. Ya activé el Escudo de Seguridad. ' +
+    'Aceptalo para continuar. Podés tocar «Proponer encuentro» y después «Cerrar trato». ' +
+    'Si preferís que yo tome la iniciativa, esperá cinco minutos sin escribir ni proponer. ' +
+    'Te enviaré una propuesta para dentro de una hora y media. ' +
+    'Cinco minutos después de que la aceptés, te pediré cerrar el trato.';
 
 app.post('/api/demo-google/preparar-escudo', verificarTokenFirebase, async (req, res) => {
     if (req.usuarioAutenticado !== UID_GOOGLE_DEMO) {
@@ -15383,7 +15415,10 @@ app.post('/api/demo-google/preparar-escudo', verificarTokenFirebase, async (req,
                    SELECT 1 FROM mensajes_app m
                    WHERE m.conversacion_id = c.id
                      AND m.usuario_id = $3
-                     AND m.texto IN ($4, $5)
+                     AND (
+                         m.texto IN ($4, $5)
+                         OR m.texto LIKE 'Hola, quiero comprar este artículo. Ya activé el Escudo de Seguridad. Por favor, aceptalo y tocá%'
+                     )
                )
              ORDER BY c.id DESC
              LIMIT 1`,
@@ -15426,7 +15461,10 @@ app.post('/api/demo-google/preparar-escudo', verificarTokenFirebase, async (req,
                  SET texto = $3, fecha = NOW()
                  WHERE conversacion_id = $1
                    AND usuario_id = $2
-                   AND texto IN ($3, $4)`,
+                   AND (
+                       texto IN ($3, $4)
+                       OR texto LIKE 'Hola, quiero comprar este artículo. Ya activé el Escudo de Seguridad. Por favor, aceptalo y tocá%'
+                   )`,
                 [
                     conversacionId, comprador,
                     MENSAJE_COMPRA_REVISION, MENSAJE_COMPRA_REVISION_ANTERIOR
@@ -15511,6 +15549,238 @@ app.post('/api/demo-google/preparar-escudo', verificarTokenFirebase, async (req,
         if (cliente) await cliente.query('ROLLBACK').catch(() => {});
         console.error('[DEMO GOOGLE] Error preparando el escudo:', error);
         return res.status(500).json({ error: 'No se pudo preparar el chat de revisión' });
+    } finally {
+        cliente?.release();
+    }
+});
+
+// Ubicación de prueba. Cambiá estos valores si querés usar otro punto del mapa.
+const LUGAR_ENCUENTRO_REVISION = {
+    provincia: 'San José',
+    canton: 'San José',
+    distrito: 'Carmen',
+    nombre: 'Punto de encuentro de prueba',
+    lat: 9.9333,
+    lng: -84.0780,
+};
+
+cron.schedule('* * * * *', async () => {
+    let cliente;
+    let evento;
+
+    try {
+        cliente = await pool.connect();
+        await cliente.query('BEGIN');
+
+        const revisor = UID_GOOGLE_DEMO;
+        const comprador = UID_CONTRAPARTE_GOOGLE_DEMO;
+        const chatResult = await cliente.query(
+            `SELECT c.id, inicio.fecha AS inicio_demo
+             FROM conversaciones_app c
+             JOIN LATERAL (
+                 SELECT m.fecha
+                 FROM mensajes_app m
+                 WHERE m.conversacion_id = c.id
+                   AND m.usuario_id = $2
+                   AND m.texto = $4
+                 ORDER BY m.fecha DESC
+                 LIMIT 1
+             ) inicio ON TRUE
+             WHERE c.usuario1_id = $2
+               AND c.usuario2_id = $1
+               AND c.vendedor_id = $1
+               AND c.producto_id = $3
+               AND c.ultimo_leido_usuario2 >= inicio.fecha
+               AND c.chat_bloqueado IS NOT TRUE
+               AND c.cerrado_por_escudo IS NOT TRUE
+               AND c.cerrado_por_no_presentado IS NOT TRUE
+               AND c.cancelada_por_rechazo_grabacion IS NOT TRUE
+             ORDER BY c.id DESC
+             LIMIT 1
+             FOR UPDATE OF c SKIP LOCKED`,
+            [revisor, comprador, PRODUCTO_REVISION_GOOGLE, MENSAJE_COMPRA_REVISION]
+        );
+
+        const chat = chatResult.rows[0];
+
+        if (chat) {
+            const pasoResult = await cliente.query(
+                `SELECT
+                     propuesta.id AS propuesta_id,
+                     propuesta.estado AS propuesta_estado,
+                     propuesta.usuario_propone_id,
+                     propuesta.usuario_recibe_id,
+                     propuesta.fecha_actualizacion <=
+                         NOW() - INTERVAL '5 minutes' AS puede_pedir_cierre,
+                     GREATEST(
+                         c.ultimo_leido_usuario2,
+                         (
+                             SELECT MAX(m.fecha)
+                             FROM mensajes_app m
+                             WHERE m.conversacion_id = c.id AND m.usuario_id = $2
+                         ),
+                         (
+                             SELECT MAX(s.fecha_respuesta)
+                             FROM escudos_conversacion s
+                             WHERE s.conversacion_id = c.id
+                         )
+                     ) <= NOW() - INTERVAL '5 minutes' AS puede_proponer
+                 FROM conversaciones_app c
+                 LEFT JOIN LATERAL (
+                     SELECT p.*
+                     FROM propuestas_encuentro p
+                     WHERE p.conversacion_id = c.id
+                       AND p.estado IN ('pendiente', 'aceptada', 'confirmada')
+                       AND p.fecha_encuentro >=
+                           (NOW() AT TIME ZONE 'America/Costa_Rica')
+                           + INTERVAL '15 minutes'
+                     ORDER BY p.id DESC
+                     LIMIT 1
+                 ) propuesta ON TRUE
+                 WHERE c.id = $1
+                   AND (
+                       SELECT COUNT(DISTINCT s.usuario_id)
+                       FROM escudos_conversacion s
+                       WHERE s.conversacion_id = c.id
+                         AND s.usuario_id IN ($2, $3)
+                         AND s.activo IS TRUE
+                         AND s.acepto IS TRUE
+                         AND s.rechazo IS NOT TRUE
+                         AND (s.fecha_expiracion IS NULL OR s.fecha_expiracion >= NOW())
+                   ) = 2
+                   AND NOT EXISTS (
+                       SELECT 1
+                       FROM encuentros_agendados e
+                       WHERE e.conversacion_id = c.id
+                         AND e.estado IN ('agendado', 'tarde')
+                   )`,
+                [chat.id, revisor, comprador]
+            );
+
+            const paso = pasoResult.rows[0];
+
+            if (paso?.puede_proponer && !paso.propuesta_id) {
+                const lugar = LUGAR_ENCUENTRO_REVISION;
+                const creada = await cliente.query(
+                    `INSERT INTO propuestas_encuentro (
+                        conversacion_id, usuario_propone_id, usuario_recibe_id,
+                        provincia, canton, distrito, lugar_nombre, lugar_lat,
+                        lugar_lng, fecha_encuentro, estado
+                     )
+                     VALUES (
+                         $1, $2, $3, $4, $5, $6, $7, $8, $9,
+                         (NOW() AT TIME ZONE 'America/Costa_Rica') + INTERVAL '90 minutes',
+                         'pendiente'
+                     )
+                     RETURNING id`,
+                    [
+                        chat.id, comprador, revisor,
+                        lugar.provincia, lugar.canton, lugar.distrito,
+                        lugar.nombre, lugar.lat, lugar.lng
+                    ]
+                );
+
+                await cliente.query(
+                    `INSERT INTO mensajes_app
+                         (conversacion_id, usuario_id, texto, imagen, fecha)
+                     VALUES ($1, 'SYSTEM', $2, '', NOW())`,
+                    [chat.id, `||ENCUENTRO_PROPUESTA||${creada.rows[0].id}`]
+                );
+
+                evento = { id: chat.id, estado: 'propuesta_encuentro' };
+            } else if (
+                paso?.puede_pedir_cierre &&
+                paso.propuesta_estado === 'aceptada' &&
+                paso.usuario_propone_id === comprador &&
+                paso.usuario_recibe_id === revisor
+            ) {
+                const cierre = await cliente.query(
+                    `INSERT INTO mensajes_app
+                         (conversacion_id, usuario_id, texto, imagen, fecha)
+                     SELECT $1, $2, $3, '', NOW()
+                     WHERE NOT EXISTS (
+                         SELECT 1
+                         FROM mensajes_app m
+                         WHERE m.conversacion_id = $1
+                           AND m.texto IN ($3, $4, '||TRATO_CERRADO||')
+                     )
+                     RETURNING id`,
+                    [chat.id, comprador, `||CERRAR_TRATO||${comprador}`, `||CERRAR_TRATO||${revisor}`]
+                );
+
+                if (cierre.rowCount > 0) {
+                    evento = { id: chat.id, estado: 'cerrar_trato', usuario_id: comprador };
+                }
+            }
+        }
+
+        let aviso = null;
+
+        if (evento) {
+            const usuarios = await cliente.query(
+                `SELECT uid, nombre, fcm_token
+                 FROM usuarios
+                 WHERE uid IN ($1, $2)`,
+                [revisor, comprador]
+            );
+
+            const nombreComprador =
+                usuarios.rows.find((u) => u.uid === comprador)?.nombre ||
+                'El comprador de prueba';
+            const token =
+                usuarios.rows.find((u) => u.uid === revisor)?.fcm_token;
+            const esPropuesta = evento.estado === 'propuesta_encuentro';
+
+            aviso = {
+                token,
+                titulo: esPropuesta
+                    ? 'Propuesta de encuentro'
+                    : 'Quieren cerrar el trato',
+                mensaje: esPropuesta
+                    ? `${nombreComprador} te propuso un encuentro. Abrí el chat para revisar y aceptar la propuesta.`
+                    : `${nombreComprador} quiere cerrar el trato. Abrí el chat para confirmar o seguir conversando.`,
+            };
+
+            await cliente.query(
+                `INSERT INTO alertas (usuario_id, producto_id, mensaje, tipo, fecha)
+                 VALUES ($1, 0, $2, 'encuentro', NOW())`,
+                [revisor, aviso.mensaje]
+            );
+        }
+
+        await cliente.query('COMMIT');
+
+        if (evento) {
+            global.broadcast(evento.id, {
+                tipo: 'estado_cambio',
+                estado: evento.estado,
+                usuario_id: evento.usuario_id,
+            });
+
+            if (aviso?.token) {
+                const { getMessaging } = require('firebase-admin/messaging');
+                getMessaging().send({
+                    token: aviso.token,
+                    notification: {
+                        title: aviso.titulo,
+                        body: aviso.mensaje,
+                    },
+                    data: {
+                        tipo: evento.estado,
+                        conversacionId: String(evento.id),
+                    },
+                }).then(() => {
+                    console.log(`[DEMO GOOGLE] Push aceptado: ${evento.estado}, chat ${evento.id}`);
+                }).catch((error) => {
+                    console.error('[DEMO GOOGLE] Error enviando push:', error.message);
+                });
+            } else {
+                console.log(`[DEMO GOOGLE] Aviso guardado; revisor sin token FCM: ${evento.estado}`);
+            }
+        }
+    } catch (error) {
+        if (cliente) await cliente.query('ROLLBACK').catch(() => {});
+        console.error('[DEMO GOOGLE] Error en el flujo automático:', error.message);
     } finally {
         cliente?.release();
     }
@@ -19021,8 +19291,8 @@ app.post('/api/encuentro/verificar-facial', verificarTokenFirebase, async (req, 
             clienteFacial.release();
         }
 
-        // 🔥 Registrar y contabilizar tardanza inmediatamente
-        if (aprobado === true) {
+        // Registrar tardanzas solo fuera de los encuentros de demostración.
+        if (aprobado === true && !esParejaDemoGoogle(usuario_id, otroIdInicial)) {
             const cliente = await pool.connect();
             let tardanzaRegistrada = false;
             let generarAdvertencia = false;

@@ -453,6 +453,14 @@ class _ChatScreenState extends State<ChatScreen>
     }
 
     if (!mounted) return;
+    if (_chatDesbloqueadoPorVerificacion ||
+        _chatBloqueado ||
+        _escudoYoAcepte ||
+        _escudoOtroRechazo ||
+        _escudoActivadoPor != widget.otroUsuarioId) {
+      _mostrarModalEscudo = false;
+      return;
+    }
 
     ModalEscudoUber.mostrar(
       context,
@@ -645,7 +653,7 @@ _iaActiva = activoBackend && (yoAcepte || activadoPor == user.uid || esRevisor);
               _iaActiva = false;
               _detenerGrabacionDeChunks();
             }
-            _escudoActivadoPor = activadoPor;
+            _escudoActivadoPor = activoBackend ? activadoPor : null;
             _escudoYoAcepte = yoAcepte;
             _escudoOtroRechazo = otroRechazo;
             _escudoConfirmado = escudoConfirmado;
@@ -1669,10 +1677,10 @@ void dispose() {
 
   // 🔥 El modal se muestra mientras YO no haya respondido (aceptar/rechazar).
   // 🔥 modal_visto ya NO bloquea: se marca solo al responder (aceptar/rechazar).
-  if (!_escudoYoAcepte &&
+  if (!_chatDesbloqueadoPorVerificacion &&
+      !_escudoYoAcepte &&
       !_escudoOtroRechazo &&
-      _escudoActivadoPor != null &&
-      _escudoActivadoPor != user.uid &&
+      _escudoActivadoPor == widget.otroUsuarioId &&
       !_mostrarModalEscudo &&
       mounted &&
       !_chatBloqueado) {

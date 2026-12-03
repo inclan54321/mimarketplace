@@ -295,6 +295,7 @@ class _PantallaVerificacionEncuentroState
   bool get _esRevisorGoogle =>
       FirebaseAuth.instance.currentUser?.uid == _uidRevisorGoogle;
 
+  static const bool _mostrarSelfieDemo = false;
   bool _generandoSelfieDemo = false;
 
   Future<void> _usarSelfieDemostracion() async {
@@ -1018,7 +1019,7 @@ class _PantallaVerificacionEncuentroState
           ),
         ),
 
-        if (_esRevisorGoogle) ...[
+        if (_esRevisorGoogle && _mostrarSelfieDemo) ...[
           const SizedBox(height: 16),
 
           OutlinedButton.icon(
