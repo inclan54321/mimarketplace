@@ -6165,6 +6165,39 @@ cron.schedule('* * * * *', async () => {
         // ============================================================
         // 4. MARCAR 'N O_PRESENTADO' (15 min después de la hora) + AVISO
         // ============================================================
+        // En la demo, la contraparte puede confirmar sin guardar una selfie real.
+        await pool.query(
+            `UPDATE encuentros_agendados AS e
+             SET estado = 'completado'
+             WHERE e.estado IN ('agendado', 'tarde')
+               AND e.no_presentado_procesado = FALSE
+               AND e.fecha_encuentro <
+                   (NOW() AT TIME ZONE 'America/Costa_Rica') - INTERVAL '15 minutes'
+               AND (
+                   (e.usuario1_id = $1 AND e.usuario2_id = $2)
+                   OR (e.usuario1_id = $2 AND e.usuario2_id = $1)
+               )
+               AND EXISTS (
+                   SELECT 1
+                   FROM verificaciones_cruzadas AS v
+                   WHERE v.encuentro_id = e.id
+                     AND v.usuario_verifica_id = e.usuario1_id
+                     AND v.usuario_verificado_id = e.usuario2_id
+                     AND v.confirmado IS TRUE
+                     AND v.rechazado IS NOT TRUE
+               )
+               AND EXISTS (
+                   SELECT 1
+                   FROM verificaciones_cruzadas AS v
+                   WHERE v.encuentro_id = e.id
+                     AND v.usuario_verifica_id = e.usuario2_id
+                     AND v.usuario_verificado_id = e.usuario1_id
+                     AND v.confirmado IS TRUE
+                     AND v.rechazado IS NOT TRUE
+               )`,
+            [UID_GOOGLE_DEMO, UID_CONTRAPARTE_GOOGLE_DEMO]
+        );
+
         const marcadosNoPresentado = await pool.query(
             `UPDATE encuentros_agendados 
              SET estado = 'no_presentado', no_presentado_procesado = TRUE
