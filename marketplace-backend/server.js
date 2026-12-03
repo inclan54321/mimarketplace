@@ -9741,6 +9741,10 @@ app.post('/api/mensajes', rateLimitMensajes, verificarTokenFirebase, bloquearSiS
             mensaje: result.rows[0],
         });
 
+        if (req.usuarioAutenticado === UID_GOOGLE_DEMO) {
+            await enviarMensajeEscudoDemo(conversacion_id, usuario_id, true);
+        }
+
         // 🔥 NO borrar la fila: mantener fecha_ocultado para seguir filtrando mensajes viejos
         // El chat reaparece en la lista por el cambio en GET /api/conversaciones
         console.log(`>>> 🔄 Mensaje guardado, conversación ${conversacion_id} mantiene fecha_ocultado`);
@@ -15142,6 +15146,109 @@ function esParejaDemoGoogle(uid1, uid2) {
     );
 }
 
+const MENSAJE_CIERRE_REVISION =
+    'Ya quiero concretar la compra. ¿Podés tocar «Proponer encuentro» y, después, «Cerrar trato», por favor?';
+const MENSAJE_CERRAR_TRATO_REVISION =
+    'Ya acepté el encuentro. ¿Podés tocar «Cerrar trato» para dejarlo agendado?';
+const MENSAJE_ENCUENTRO_AGENDADO_REVISION =
+    '¡Listo! El encuentro quedó agendado. Podés verlo en tu agenda.';
+
+async function enviarMensajeEscudoDemo(conversacionId, usuarioId, repetir = false) {
+    if (usuarioId !== UID_GOOGLE_DEMO &&
+        usuarioId !== UID_CONTRAPARTE_GOOGLE_DEMO) return;
+
+    let cliente;
+
+    try {
+        cliente = await pool.connect();
+        await cliente.query('BEGIN');
+
+        const conversacion = await cliente.query(
+            `SELECT usuario1_id, usuario2_id
+             FROM conversaciones_app
+             WHERE id = $1
+             FOR UPDATE`,
+            [conversacionId]
+        );
+
+        const chat = conversacion.rows[0];
+        if (!chat || !esParejaDemoGoogle(chat.usuario1_id, chat.usuario2_id)) {
+            await cliente.query('ROLLBACK');
+            return;
+        }
+
+        const resultado = await cliente.query(
+            `WITH paso AS (
+                 SELECT CASE
+                     WHEN EXISTS (
+                         SELECT 1
+                         FROM encuentros_agendados
+                         WHERE conversacion_id = $1
+                           AND estado = 'agendado'
+                     ) THEN $6::text
+                     WHEN EXISTS (
+                         SELECT 1
+                         FROM propuestas_encuentro
+                         WHERE conversacion_id = $1
+                           AND estado IN ('aceptada', 'confirmada')
+                           AND fecha_encuentro >=
+                               (clock_timestamp() AT TIME ZONE 'America/Costa_Rica')
+                               + INTERVAL '15 minutes'
+                     ) THEN $5::text
+                     ELSE $3::text
+                 END AS mensaje
+             )
+             INSERT INTO mensajes_app
+                 (conversacion_id, usuario_id, texto, imagen, fecha)
+             SELECT $1, $2, paso.mensaje, NULL, NOW()
+             FROM paso
+             WHERE (
+                 SELECT COUNT(DISTINCT usuario_id)
+                 FROM escudos_conversacion
+                 WHERE conversacion_id = $1
+                   AND usuario_id IN ($2, $4)
+                   AND activo IS TRUE
+                   AND acepto IS TRUE
+                   AND rechazo IS NOT TRUE
+                   AND (fecha_expiracion IS NULL OR fecha_expiracion >= NOW())
+             ) = 2
+               AND (
+                   $7::boolean OR NOT EXISTS (
+                       SELECT 1
+                       FROM mensajes_app m
+                       WHERE m.conversacion_id = $1
+                         AND m.usuario_id = $2
+                         AND m.texto = paso.mensaje
+                   )
+               )
+             RETURNING *`,
+            [
+                conversacionId,
+                UID_CONTRAPARTE_GOOGLE_DEMO,
+                MENSAJE_CIERRE_REVISION,
+                UID_GOOGLE_DEMO,
+                MENSAJE_CERRAR_TRATO_REVISION,
+                MENSAJE_ENCUENTRO_AGENDADO_REVISION,
+                repetir
+            ]
+        );
+
+        await cliente.query('COMMIT');
+
+        if (resultado.rowCount > 0) {
+            global.broadcast(conversacionId, {
+                tipo: 'nuevo_mensaje',
+                mensaje: resultado.rows[0],
+            });
+        }
+    } catch (error) {
+        if (cliente) await cliente.query('ROLLBACK').catch(() => {});
+        console.error('[DEMO GOOGLE] Error al enviar instrucción de encuentro:', error);
+    } finally {
+        cliente?.release();
+    }
+}
+
 const PRODUCTO_REVISION_GOOGLE = 44;
 const MENSAJE_COMPRA_REVISION =
     'Hola, quiero comprar este artículo. Activé el Escudo de Seguridad.';
@@ -15245,6 +15352,22 @@ app.post('/api/demo-google/preparar-escudo', verificarTokenFirebase, async (req,
             `DELETE FROM conversaciones_ocultas
              WHERE conversacion_id = $1 AND usuario_id = $2`,
             [conversacionId, revisor]
+        );
+
+        await cliente.query(
+            `DELETE FROM mensajes_app
+             WHERE conversacion_id = $1
+               AND usuario_id = $2
+               AND texto = ANY($3::text[])`,
+            [
+                conversacionId,
+                comprador,
+                [
+                    MENSAJE_CIERRE_REVISION,
+                    MENSAJE_CERRAR_TRATO_REVISION,
+                    MENSAJE_ENCUENTRO_AGENDADO_REVISION
+                ]
+            ]
         );
 
         await cliente.query(
@@ -15354,6 +15477,8 @@ app.post('/api/escudo/activar', verificarTokenFirebase, async (req, res) => {
             );
             results.push(r.rows[0]);
         }
+
+        await enviarMensajeEscudoDemo(conversacion_id, usuario_id);
 
         console.log(`>>> 🛡️ Escudo activado en conversación ${conversacion_id} por ${usuario_id}`);
 
@@ -15499,6 +15624,10 @@ app.post('/api/escudo/aceptar', verificarTokenFirebase, async (req, res) => {
             [conversacion_id]
         );
         const ambosAceptaron = r.rows.length >= 2 && r.rows.every(x => x.acepto === true);
+
+        if (ambosAceptaron) {
+            await enviarMensajeEscudoDemo(conversacion_id, usuario_id);
+        }
 
         console.log(`>>> 🛡️ Escudo aceptado por ${usuario_id} en conv ${conversacion_id}. Ambos: ${ambosAceptaron}`);
         res.json({ success: true, escudo_confirmado: ambosAceptaron });
@@ -15850,6 +15979,7 @@ app.post('/api/encuentro/proponer', verificarTokenFirebase, bloquearSiSuspendido
                 [conversacion_id, `||ENCUENTRO_ACEPTADO||${result.rows[0].id}`]
             );
             console.log(`>>> 🛡️ Revisor propuso → encuentro auto-aceptado ${result.rows[0].id}`);
+            await enviarMensajeEscudoDemo(conversacion_id, usuario_propone_id);
         }
 
         // 🔥 EMITIR POR WEBSOCKET
@@ -17221,6 +17351,10 @@ app.post('/api/conversaciones/:id/cerrar-trato', verificarTokenFirebase, async (
                 agendado: false,
                 requiere_nueva_propuesta: false
             };
+
+        if (cierre.agendado && req.usuarioAutenticado === UID_GOOGLE_DEMO) {
+            await enviarMensajeEscudoDemo(id, req.usuarioAutenticado);
+        }
 
         res.json({
             success: true,
