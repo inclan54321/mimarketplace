@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:http/http.dart' as http;
+import 'dart:async';
 import 'dart:convert';
 import 'chat_screen.dart';
 import 'portafolio_vendedor_screen.dart';
@@ -36,10 +37,24 @@ class _ChatListScreenState extends State<ChatListScreen>
     _cargarDatos();
     _cargarAgenda();
     _cargarEncuentrosSemana();
+
+    _timerBandeja = Timer.periodic(const Duration(seconds: 2), (timer) {
+      if (!mounted ||
+          _isLoading ||
+          _tabController.index != 0 ||
+          WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
+          ModalRoute.of(context)?.isCurrent != true) {
+        return;
+      }
+
+      // La revisión completa periódica también refresca los encuentros.
+      unawaited(_cargarConversaciones(soloSiCambio: timer.tick % 15 != 0));
+    });
   }
 
   @override
   void dispose() {
+    _timerBandeja?.cancel();
     _tabController.dispose();
     _busquedaAgendaController.dispose();
     super.dispose();
@@ -85,8 +100,29 @@ class _ChatListScreenState extends State<ChatListScreen>
     }
   }
 
+  Timer? _timerBandeja;
+  Future<void>? _cargaBandejaEnCurso;
+  String? _ultimaRespuestaBandeja;
+
   // ===== CARGAR CONVERSACIONES =====
-  Future<void> _cargarConversaciones() async {
+  Future<void> _cargarConversaciones({bool soloSiCambio = false}) async {
+    final enCurso = _cargaBandejaEnCurso;
+    if (enCurso != null) {
+      await enCurso;
+      if (soloSiCambio || !mounted) return;
+      return _cargarConversaciones();
+    }
+
+    final carga = _consultarConversaciones(soloSiCambio: soloSiCambio);
+    _cargaBandejaEnCurso = carga;
+    try {
+      await carga;
+    } finally {
+      _cargaBandejaEnCurso = null;
+    }
+  }
+
+  Future<void> _consultarConversaciones({required bool soloSiCambio}) async {
     try {
       final user = FirebaseAuth.instance.currentUser;
       if (user == null) return;
@@ -100,9 +136,16 @@ class _ChatListScreenState extends State<ChatListScreen>
         headers: {
           if (idToken != null) 'Authorization': 'Bearer $idToken',
         },
-      );
+      ).timeout(const Duration(seconds: 10));
 
       if (response.statusCode == 200) {
+        if (!mounted || FirebaseAuth.instance.currentUser?.uid != user.uid) {
+          return;
+        }
+
+        if (soloSiCambio && response.body == _ultimaRespuestaBandeja) {
+          return;
+        }
         final List data = jsonDecode(response.body);
         final todas =
             data.map((item) => Map<String, dynamic>.from(item)).toList();
@@ -196,7 +239,8 @@ class _ChatListScreenState extends State<ChatListScreen>
           }
         }));
 
-        if (mounted) {
+        if (mounted && FirebaseAuth.instance.currentUser?.uid == user.uid) {
+          _ultimaRespuestaBandeja = response.body;
           setState(() {
             _conversaciones = conversacionesFiltradas;
           });
