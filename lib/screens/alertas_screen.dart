@@ -328,9 +328,10 @@ class _AlertasScreenState extends State<AlertasScreen> {
     final confirmado = estado?['confirmado'] ?? false;
     final rechazado = estado?['rechazado'] ?? false;
     final otroConfirmado = estado?['otro_confirmado'] ?? false;
+    final ambosConfirmaronIdentidad = confirmado && otroConfirmado;
 
     // 1. Yo no me tomé la selfie → "Verificar identidad"
-    if (!miSelfie) {
+    if (!miSelfie && !ambosConfirmaronIdentidad) {
       return ElevatedButton.icon(
         onPressed: () {
           Navigator.push(
@@ -354,7 +355,7 @@ class _AlertasScreenState extends State<AlertasScreen> {
     }
 
     // 2. Yo sí, el otro no → "Esperando al otro"
-    if (!otroSelfie) {
+    if (!otroSelfie && !ambosConfirmaronIdentidad) {
       return ElevatedButton.icon(
         onPressed: null,
         icon: const Icon(Icons.hourglass_top, size: 16, color: Colors.grey),

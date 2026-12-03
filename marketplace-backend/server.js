@@ -18877,54 +18877,7 @@ app.post('/api/encuentro/verificar-facial', verificarTokenFirebase, async (req, 
                             ]
                         );
 
-                        // Alerta 2: Ahora verificá vos la identidad de B
-                        await pool.query(
-                            `INSERT INTO alertas (usuario_id, producto_id, encuentro_id, mensaje, tipo, fecha)
-                             VALUES ($1, 0, $2, $3, 'verificar_identidad', NOW())`,
-                            [
-                                usuario_id,
-                                encuentro_id,
-                                `🔍 Ahora verificá vos la identidad de ${nombreB}.\n\nTocá el botón para comparar la foto de perfil con la selfie.`
-                            ]
-                        );
-
-                        console.log(`>>> 🛡️ Revisor se tomó selfie → B simulado confirmó. 2 alertas enviadas al revisor.`);
-                    }
-
-                    // 🔥 EXCEPCIÓN REVISOR: simular que el otro usuario ya comparó
-                    //    y aprobó la selfie del revisor. La verificación del revisor
-                    //    hacia el otro queda pendiente (la hace él manualmente).
-                    const UID_REVISOR = 'EZMe6wgaX2W0D7sGUxHowHz5wDA2';
-                    if (
-                        req.usuarioAutenticado === UID_REVISOR &&
-                        usuario_id === UID_REVISOR &&
-                        esParejaDemoGoogle(usuario_id, otroId)
-                    ) {
-                        // Confirmar SOLO la verificación de B hacia el revisor
-                        await pool.query(
-                            `UPDATE verificaciones_cruzadas
-                             SET confirmado = TRUE, rechazado = FALSE, fecha = NOW()
-                             WHERE encuentro_id = $1 
-                               AND usuario_verifica_id = $2 
-                               AND usuario_verificado_id = $3`,
-                            [encuentro_id, otroId, usuario_id]
-                        );
-                        // Mandar alerta al revisor: su selfie fue aprobada y ahora él debe verificar al otro
-                        const nombreOtro = await pool.query(
-                            'SELECT nombre FROM usuarios WHERE uid = $1',
-                            [otroId]
-                        );
-                        const nombreB = nombreOtro.rows[0]?.nombre || 'El otro usuario';
-                        await pool.query(
-                            `INSERT INTO alertas (usuario_id, producto_id, encuentro_id, mensaje, tipo, fecha)
-                             VALUES ($1, 0, $2, $3, 'verificar_identidad', NOW())`,
-                            [
-                                usuario_id,
-                                encuentro_id,
-                                `${nombreB} vio tu selfie y confirmó tu identidad.\n\n🔍 Ahora verificá vos la identidad de ${nombreB}.`
-                            ]
-                        );
-                        console.log(`>>> 🛡️ Revisor se tomó selfie → B simulado confirmó. Alerta enviada al revisor para que verifique a B.`);
+                        console.log('>>> 🛡️ Revisor: confirmación de la contraparte simulada.');
                     }
 
                     // Obtener nombres para el mensaje
