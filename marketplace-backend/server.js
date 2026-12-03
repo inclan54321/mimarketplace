@@ -15349,6 +15349,22 @@ app.post('/api/demo-google/preparar-escudo', verificarTokenFirebase, async (req,
             );
         }
 
+        // Conserva una sola copia de la invitación en el chat de prueba.
+        await cliente.query(
+            `DELETE FROM mensajes_app AS m
+             WHERE m.conversacion_id = $1
+               AND m.id <> (
+                   SELECT inicio.id
+                   FROM mensajes_app AS inicio
+                   WHERE inicio.conversacion_id = $1
+                     AND inicio.usuario_id = $2
+                     AND inicio.texto = $3
+                   ORDER BY inicio.id ASC
+                   LIMIT 1
+               )`,
+            [conversacionId, comprador, MENSAJE_COMPRA_REVISION]
+        );
+
         await cliente.query(
             `UPDATE conversaciones_app
              SET chat_bloqueado = FALSE,

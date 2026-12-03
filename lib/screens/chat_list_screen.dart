@@ -2200,23 +2200,33 @@ class _TemporizadorEncuentroState extends State<_TemporizadorEncuentro>
     _parpadeoController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 800),
-    )..repeat(reverse: true);
+    );
 
-    _calcularTiempo();
+    final (horas, minutos) = _calcularTiempo();
+    _horas = horas;
+    _minutos = minutos;
+
+    _parpadeoController
+      ..addListener(_actualizarTiempo)
+      ..repeat(reverse: true);
   }
 
-  void _calcularTiempo() {
-    final diff = widget.fechaEncuentro.difference(DateTime.now());
-    if (diff.isNegative) {
-      _horas = '00';
-      _minutos = '00';
-    } else {
-      final totalMinutos = diff.inMinutes;
-      final h = (totalMinutos ~/ 60).toString().padLeft(2, '0');
-      final m = (totalMinutos % 60).toString().padLeft(2, '0');
-      _horas = h;
-      _minutos = m;
-    }
+  (String, String) _calcularTiempo() {
+    final diferencia = widget.fechaEncuentro.difference(DateTime.now());
+    final totalMinutos = diferencia.isNegative ? 0 : diferencia.inMinutes;
+    final horas = (totalMinutos ~/ 60).toString().padLeft(2, '0');
+    final minutos = (totalMinutos % 60).toString().padLeft(2, '0');
+    return (horas, minutos);
+  }
+
+  void _actualizarTiempo() {
+    final (horas, minutos) = _calcularTiempo();
+    if (horas == _horas && minutos == _minutos) return;
+
+    setState(() {
+      _horas = horas;
+      _minutos = minutos;
+    });
   }
 
   @override
