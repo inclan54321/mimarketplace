@@ -6432,6 +6432,38 @@ cron.schedule('* * * * *', async () => {
 console.log('>>> ⏰ CRON de desbloqueo automático activado');
 
 // ============================================================
+async function verificacionDemoCompletada(encuentroId) {
+    const resultado = await pool.query(
+        `SELECT
+             EXISTS (
+                 SELECT 1
+                 FROM verificaciones_cruzadas v
+                 WHERE v.encuentro_id = e.id
+                   AND v.usuario_verifica_id = e.usuario1_id
+                   AND v.usuario_verificado_id = e.usuario2_id
+                   AND v.confirmado IS TRUE
+                   AND v.rechazado IS NOT TRUE
+             ) AND EXISTS (
+                 SELECT 1
+                 FROM verificaciones_cruzadas v
+                 WHERE v.encuentro_id = e.id
+                   AND v.usuario_verifica_id = e.usuario2_id
+                   AND v.usuario_verificado_id = e.usuario1_id
+                   AND v.confirmado IS TRUE
+                   AND v.rechazado IS NOT TRUE
+             ) AS ambos_confirmaron
+         FROM encuentros_agendados e
+         WHERE e.id = $1
+           AND (
+               (e.usuario1_id = $2 AND e.usuario2_id = $3)
+               OR (e.usuario1_id = $3 AND e.usuario2_id = $2)
+           )`,
+        [encuentroId, UID_GOOGLE_DEMO, UID_CONTRAPARTE_GOOGLE_DEMO]
+    );
+
+    return resultado.rows[0]?.ambos_confirmaron === true;
+}
+
 // 🔥 CRON DE LLAMADA DE VERIFICACIÓN (5 min antes del encuentro)
 // ============================================================
 cron.schedule('* * * * *', async () => {
@@ -6449,6 +6481,11 @@ cron.schedule('* * * * *', async () => {
         `);
 
         for (const enc of pendientes.rows) {
+            if (esParejaDemoGoogle(enc.usuario1_id, enc.usuario2_id) &&
+                await verificacionDemoCompletada(enc.encuentro_id)) {
+                continue;
+            }
+
             const usuarios = [
                 [enc.usuario1_id, enc.token1],
                 [enc.usuario2_id, enc.token2],
@@ -6517,6 +6554,21 @@ cron.schedule('* * * * *', async () => {
         `);
 
         for (const l of vencidas.rows) {
+            if (
+                (l.usuario_a_llamar === UID_GOOGLE_DEMO ||
+                 l.usuario_a_llamar === UID_CONTRAPARTE_GOOGLE_DEMO) &&
+                await verificacionDemoCompletada(l.encuentro_id)
+            ) {
+                await pool.query(
+                    `UPDATE llamadas_verificacion_pendientes
+                     SET cancelada = TRUE
+                     WHERE id = $1 AND enviada IS FALSE`,
+                    [l.id]
+                );
+                console.log(`>>> 📞 Llamada de demo cancelada: encuentro ${l.encuentro_id} ya verificado`);
+                continue;
+            }
+
             if (!l.token) {
                 await pool.query(
                     'UPDATE llamadas_verificacion_pendientes SET enviada = TRUE WHERE id = $1',
