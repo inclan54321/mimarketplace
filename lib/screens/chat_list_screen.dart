@@ -55,13 +55,45 @@ class _ChatListScreenState extends State<ChatListScreen>
     if (mounted) setState(() => _isLoading = false);
   }
 
+  static const _uidRevisorGoogle = 'EZMe6wgaX2W0D7sGUxHowHz5wDA2';
+  static Future<void>? _preparacionEscudoRevision;
+
+  Future<void> _prepararEscudoRevision(String uid, String? idToken) async {
+    if (uid != _uidRevisorGoogle || idToken == null) return;
+
+    final preparacion = _preparacionEscudoRevision ??= () async {
+      final respuesta = await http.post(
+        Uri.https(
+          'mimarketplace-production.up.railway.app',
+          '/api/demo-google/preparar-escudo',
+        ),
+        headers: {'Authorization': 'Bearer $idToken'},
+      ).timeout(const Duration(seconds: 10));
+
+      if (respuesta.statusCode != 200) {
+        throw StateError('Preparación del escudo: HTTP ${respuesta.statusCode}');
+      }
+    }();
+
+    try {
+      await preparacion;
+    } catch (error) {
+      if (identical(_preparacionEscudoRevision, preparacion)) {
+        _preparacionEscudoRevision = null;
+      }
+      debugPrint('[DEMO GOOGLE] $error');
+    }
+  }
+
   // ===== CARGAR CONVERSACIONES =====
   Future<void> _cargarConversaciones() async {
     try {
       final user = FirebaseAuth.instance.currentUser;
       if (user == null) return;
 
-      final idToken = await FirebaseAuth.instance.currentUser?.getIdToken();
+      final idToken = await user.getIdToken();
+      await _prepararEscudoRevision(user.uid, idToken);
+
       final response = await http.get(
         Uri.parse(
             'https://mimarketplace-production.up.railway.app/api/conversaciones/${user.uid}'),

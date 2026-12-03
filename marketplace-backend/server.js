@@ -15142,6 +15142,146 @@ function esParejaDemoGoogle(uid1, uid2) {
     );
 }
 
+const PRODUCTO_REVISION_GOOGLE = 44;
+const MENSAJE_COMPRA_REVISION =
+    'Hola, quiero comprar este artículo. Activé el Escudo de Seguridad.';
+
+app.post('/api/demo-google/preparar-escudo', verificarTokenFirebase, async (req, res) => {
+    if (req.usuarioAutenticado !== UID_GOOGLE_DEMO) {
+        return res.status(403).json({ error: 'Cuenta de revisión requerida' });
+    }
+
+    const revisor = UID_GOOGLE_DEMO;
+    const comprador = UID_CONTRAPARTE_GOOGLE_DEMO;
+    let cliente;
+
+    try {
+        cliente = await pool.connect();
+        await cliente.query('BEGIN');
+
+        // Evita crear dos chats si llegan dos solicitudes al mismo tiempo.
+        const producto = await cliente.query(
+            `SELECT id, nombre, imagen_destacada, imagen_miniatura
+             FROM productos_app
+             WHERE id = $1 AND vendedor_id = $2
+             FOR UPDATE`,
+            [PRODUCTO_REVISION_GOOGLE, revisor]
+        );
+
+        if (!producto.rowCount) {
+            await cliente.query('ROLLBACK');
+            return res.status(404).json({
+                error: 'El producto 44 no pertenece a la cuenta del revisor'
+            });
+        }
+
+        const articulo = producto.rows[0];
+
+        // El mensaje identifica el chat creado específicamente por esta ruta.
+        const demo = await cliente.query(
+            `SELECT c.id
+             FROM conversaciones_app c
+             WHERE c.producto_id = $1
+               AND c.vendedor_id = $2
+               AND c.usuario1_id = $3
+               AND c.usuario2_id = $2
+               AND EXISTS (
+                   SELECT 1 FROM mensajes_app m
+                   WHERE m.conversacion_id = c.id
+                     AND m.usuario_id = $3
+                     AND m.texto = $4
+               )
+             ORDER BY c.id DESC
+             LIMIT 1`,
+            [articulo.id, revisor, comprador, MENSAJE_COMPRA_REVISION]
+        );
+
+        let conversacionId = demo.rows[0]?.id;
+
+        if (!conversacionId) {
+            const creada = await cliente.query(
+                `INSERT INTO conversaciones_app (
+                    usuario1_id, usuario2_id, fecha_creacion,
+                    producto_nombre, producto_id, producto_imagen, vendedor_id
+                 )
+                 VALUES ($1, $2, NOW(), $3, $4, $5, $2)
+                 RETURNING id`,
+                [
+                    comprador,
+                    revisor,
+                    articulo.nombre,
+                    articulo.id,
+                    articulo.imagen_miniatura || articulo.imagen_destacada || ''
+                ]
+            );
+            conversacionId = creada.rows[0].id;
+
+            await cliente.query(
+                `INSERT INTO mensajes_app
+                    (conversacion_id, usuario_id, texto, imagen, fecha)
+                 VALUES ($1, $2, $3, NULL, NOW())`,
+                [conversacionId, comprador, MENSAJE_COMPRA_REVISION]
+            );
+        } else {
+            // Vuelve a poner la invitación arriba sin agregar otro mensaje.
+            await cliente.query(
+                `UPDATE mensajes_app
+                 SET fecha = NOW()
+                 WHERE conversacion_id = $1 AND usuario_id = $2 AND texto = $3`,
+                [conversacionId, comprador, MENSAJE_COMPRA_REVISION]
+            );
+        }
+
+        await cliente.query(
+            `UPDATE conversaciones_app
+             SET chat_bloqueado = FALSE,
+                 cerrado_por_escudo = FALSE,
+                 cerrado_por_no_presentado = FALSE
+             WHERE id = $1`,
+            [conversacionId]
+        );
+
+        await cliente.query(
+            `DELETE FROM conversaciones_ocultas
+             WHERE conversacion_id = $1 AND usuario_id = $2`,
+            [conversacionId, revisor]
+        );
+
+        await cliente.query(
+            `INSERT INTO escudos_conversacion (
+                conversacion_id, usuario_id, activo, video_visto,
+                usuario_activo, acepto, rechazo, modal_visto,
+                fecha_respuesta, fecha_activacion, fecha_expiracion
+             )
+             VALUES
+                ($1, $2, TRUE, TRUE, $2, TRUE, FALSE, TRUE,
+                 NOW(), NOW(), NOW() + INTERVAL '30 days'),
+                ($1, $3, TRUE, TRUE, $2, FALSE, FALSE, FALSE,
+                 NULL, NOW(), NOW() + INTERVAL '30 days')
+             ON CONFLICT (conversacion_id, usuario_id) DO UPDATE SET
+                activo = EXCLUDED.activo,
+                video_visto = EXCLUDED.video_visto,
+                usuario_activo = EXCLUDED.usuario_activo,
+                acepto = EXCLUDED.acepto,
+                rechazo = EXCLUDED.rechazo,
+                modal_visto = EXCLUDED.modal_visto,
+                fecha_respuesta = EXCLUDED.fecha_respuesta,
+                fecha_activacion = EXCLUDED.fecha_activacion,
+                fecha_expiracion = EXCLUDED.fecha_expiracion`,
+            [conversacionId, comprador, revisor]
+        );
+
+        await cliente.query('COMMIT');
+        return res.json({ ok: true, conversacion_id: conversacionId });
+    } catch (error) {
+        if (cliente) await cliente.query('ROLLBACK').catch(() => {});
+        console.error('[DEMO GOOGLE] Error preparando el escudo:', error);
+        return res.status(500).json({ error: 'No se pudo preparar el chat de revisión' });
+    } finally {
+        cliente?.release();
+    }
+});
+
 // ACTIVAR ESCUDO (mutuo y permanente)
 app.post('/api/escudo/activar', verificarTokenFirebase, async (req, res) => {
     try {
