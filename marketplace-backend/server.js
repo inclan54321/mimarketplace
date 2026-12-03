@@ -15250,8 +15250,10 @@ async function enviarMensajeEscudoDemo(conversacionId, usuarioId, repetir = fals
 }
 
 const PRODUCTO_REVISION_GOOGLE = 44;
-const MENSAJE_COMPRA_REVISION =
+const MENSAJE_COMPRA_REVISION_ANTERIOR =
     'Hola, quiero comprar este artículo. Activé el Escudo de Seguridad.';
+const MENSAJE_COMPRA_REVISION =
+    'Hola, quiero comprar este artículo. Ya activé el Escudo de Seguridad. Por favor, aceptalo y tocá «Proponer encuentro». Cuando yo acepte la propuesta, tocá «Cerrar trato».';
 
 app.post('/api/demo-google/preparar-escudo', verificarTokenFirebase, async (req, res) => {
     if (req.usuarioAutenticado !== UID_GOOGLE_DEMO) {
@@ -15296,11 +15298,14 @@ app.post('/api/demo-google/preparar-escudo', verificarTokenFirebase, async (req,
                    SELECT 1 FROM mensajes_app m
                    WHERE m.conversacion_id = c.id
                      AND m.usuario_id = $3
-                     AND m.texto = $4
+                     AND m.texto IN ($4, $5)
                )
              ORDER BY c.id DESC
              LIMIT 1`,
-            [articulo.id, revisor, comprador, MENSAJE_COMPRA_REVISION]
+            [
+                articulo.id, revisor, comprador,
+                MENSAJE_COMPRA_REVISION, MENSAJE_COMPRA_REVISION_ANTERIOR
+            ]
         );
 
         let conversacionId = demo.rows[0]?.id;
@@ -15333,9 +15338,14 @@ app.post('/api/demo-google/preparar-escudo', verificarTokenFirebase, async (req,
             // Vuelve a poner la invitación arriba sin agregar otro mensaje.
             await cliente.query(
                 `UPDATE mensajes_app
-                 SET fecha = NOW()
-                 WHERE conversacion_id = $1 AND usuario_id = $2 AND texto = $3`,
-                [conversacionId, comprador, MENSAJE_COMPRA_REVISION]
+                 SET texto = $3, fecha = NOW()
+                 WHERE conversacion_id = $1
+                   AND usuario_id = $2
+                   AND texto IN ($3, $4)`,
+                [
+                    conversacionId, comprador,
+                    MENSAJE_COMPRA_REVISION, MENSAJE_COMPRA_REVISION_ANTERIOR
+                ]
             );
         }
 
