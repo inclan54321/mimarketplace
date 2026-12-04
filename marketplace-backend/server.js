@@ -15293,7 +15293,7 @@ function esParejaDemoGoogle(uid1, uid2) {
 const MENSAJE_CIERRE_REVISION =
     'Ya quiero concretar la compra. ¿Podés tocar «Proponer encuentro» y, después, «Cerrar trato», por favor?';
 const MENSAJE_CERRAR_TRATO_REVISION =
-    'Ya acepté el encuentro. ¿Podés tocar «Cerrar trato» para dejarlo agendado?';
+    'Ya acordamos la hora y el lugar. Podés tocar «Cerrar trato». Si preferís que yo lo solicite, esperá cinco minutos.';
 const MENSAJE_ENCUENTRO_AGENDADO_REVISION =
     '¡Listo! El encuentro quedó agendado. Podés verlo en tu agenda.';
 
@@ -15369,7 +15369,7 @@ async function enviarMensajeEscudoDemo(conversacionId, usuarioId, repetir = fals
             [
                 conversacionId,
                 UID_CONTRAPARTE_GOOGLE_DEMO,
-                MENSAJE_CIERRE_REVISION,
+                MENSAJE_COMPRA_REVISION,
                 UID_GOOGLE_DEMO,
                 MENSAJE_CERRAR_TRATO_REVISION,
                 MENSAJE_ENCUENTRO_AGENDADO_REVISION,
@@ -15397,11 +15397,7 @@ const PRODUCTO_REVISION_GOOGLE = 44;
 const MENSAJE_COMPRA_REVISION_ANTERIOR =
     'Hola, quiero comprar este artículo. Activé el Escudo de Seguridad.';
 const MENSAJE_COMPRA_REVISION =
-    'Hola, quiero comprar este artículo. Ya activé el Escudo de Seguridad. ' +
-    'Aceptalo para continuar. Podés tocar «Proponer encuentro» y después «Cerrar trato». ' +
-    'Si preferís que yo tome la iniciativa, esperá cinco minutos sin escribir ni proponer. ' +
-    'Te enviaré una propuesta para dentro de una hora y media. ' +
-    'Cinco minutos después de que la aceptés, te pediré cerrar el trato.';
+    'Hola, quiero comprar este artículo. Podés tocar «Proponer encuentro» o, si preferís que yo lo proponga, esperá cinco minutos sin escribir.';
 
 app.post('/api/demo-google/preparar-escudo', verificarTokenFirebase, async (req, res) => {
     if (req.usuarioAutenticado !== UID_GOOGLE_DEMO) {
@@ -15448,7 +15444,7 @@ app.post('/api/demo-google/preparar-escudo', verificarTokenFirebase, async (req,
                      AND m.usuario_id = $3
                      AND (
                          m.texto IN ($4, $5)
-                         OR m.texto LIKE 'Hola, quiero comprar este artículo. Ya activé el Escudo de Seguridad. Por favor, aceptalo y tocá%'
+                         OR m.texto LIKE 'Hola, quiero comprar este artículo. Ya activé el Escudo de Seguridad.%'
                      )
                )
              ORDER BY c.id DESC
@@ -15494,7 +15490,7 @@ app.post('/api/demo-google/preparar-escudo', verificarTokenFirebase, async (req,
                    AND usuario_id = $2
                    AND (
                        texto IN ($3, $4)
-                       OR texto LIKE 'Hola, quiero comprar este artículo. Ya activé el Escudo de Seguridad. Por favor, aceptalo y tocá%'
+                       OR texto LIKE 'Hola, quiero comprar este artículo. Ya activé el Escudo de Seguridad.%'
                    )`,
                 [
                     conversacionId, comprador,
@@ -15775,8 +15771,7 @@ cron.schedule('* * * * *', async () => {
             } else if (
                 paso?.puede_pedir_cierre &&
                 paso.propuesta_estado === 'aceptada' &&
-                paso.usuario_propone_id === comprador &&
-                paso.usuario_recibe_id === revisor
+                esParejaDemoGoogle(paso.usuario_propone_id, paso.usuario_recibe_id)
             ) {
                 const cierre = await cliente.query(
                     `INSERT INTO mensajes_app
@@ -16445,6 +16440,7 @@ app.post('/api/encuentro/proponer', verificarTokenFirebase, bloquearSiSuspendido
             );
             console.log(`>>> 🛡️ Revisor propuso → encuentro auto-aceptado ${result.rows[0].id}`);
             await enviarMensajeEscudoDemo(conversacion_id, usuario_propone_id);
+            await enviarMensajeEscudoDemo(conversacion_id, usuario_propone_id);
         }
 
         // 🔥 EMITIR POR WEBSOCKET
@@ -16742,6 +16738,10 @@ app.put('/api/encuentro/propuesta/:id/aceptar', verificarTokenFirebase, async (r
             propuesta_id: Number(id),
             anuladas: rechazadas.rows.map(r => r.id),
         });
+
+        if (req.usuarioAutenticado === UID_GOOGLE_DEMO) {
+            await enviarMensajeEscudoDemo(conversacionId, req.usuarioAutenticado);
+        }
 
         // 🔥 ALERTA PARA QUIEN PROPUSO: su propuesta fue aceptada
         try {
