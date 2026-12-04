@@ -15684,6 +15684,11 @@ cron.schedule('* * * * *', async () => {
 
             const paso = pasoResult.rows[0];
 
+            console.log('[DEMO PROPUESTA] Evaluación', {
+                chat: chat.id,
+                paso: paso ?? null,
+            });
+
             if (paso?.puede_proponer && !paso.propuesta_id) {
                 const lugar = LUGAR_ENCUENTRO_REVISION;
                 const creada = await cliente.query(
