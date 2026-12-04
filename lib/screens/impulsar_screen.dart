@@ -489,14 +489,23 @@ class _ImpulsarScreenState extends State<ImpulsarScreen> {
     );
 
     try {
-      final productos = await ProductoService().getProductosByVendedor(user.uid);
+      final publicados =
+          await ProductoService().getProductosByVendedor(user.uid);
       if (!mounted) return;
       Navigator.pop(context); // cerrar loading
+
+      final productos = publicados.where((producto) {
+        return producto.imagenDestacada?.trim().isNotEmpty ?? false;
+      }).toList();
 
       if (productos.isEmpty) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(AppLocalizations.of(context)!.noTenesProductosPublicados),
+            content: Text(
+              publicados.isEmpty
+                  ? AppLocalizations.of(context)!.noTenesProductosPublicados
+                  : 'Para impulsar un artículo, primero agregale una imagen destacada.',
+            ),
             backgroundColor: Colors.orange,
           ),
         );
