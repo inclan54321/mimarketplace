@@ -15522,6 +15522,53 @@ app.post('/api/demo-google/preparar-escudo', verificarTokenFirebase, async (req,
             [conversacionId]
         );
 
+        // Al reiniciar esta demo, descartar propuestas que aún podrían usarse.
+        await cliente.query(
+            `UPDATE propuestas_encuentro
+             SET estado = 'rechazada',
+                 fecha_actualizacion = NOW()
+             WHERE conversacion_id = $1
+               AND (
+                   estado = 'pendiente'
+                   OR (
+                       estado IN ('aceptada', 'confirmada')
+                       AND fecha_encuentro >= NOW() AT TIME ZONE 'America/Costa_Rica'
+                   )
+               )`,
+            [conversacionId]
+        );
+
+        // Cerrar las citas de la prueba anterior que todavía siguen activas.
+        await cliente.query(
+            `UPDATE encuentros_agendados
+             SET estado = 'cancelado'
+             WHERE conversacion_id = $1
+               AND estado IN ('agendado', 'tarde')`,
+            [conversacionId]
+        );
+
+        // Evitar que suene una llamada que quedó en cola del intento anterior.
+        await cliente.query(
+            `UPDATE llamadas_verificacion_pendientes AS llamada
+             SET cancelada = TRUE
+             FROM encuentros_agendados AS encuentro
+             WHERE llamada.encuentro_id = encuentro.id
+               AND encuentro.conversacion_id = $1
+               AND llamada.enviada IS FALSE`,
+            [conversacionId]
+        );
+
+        // Quitar cualquier cierre anterior que bloquearía el cierre nuevo.
+        await cliente.query(
+            `DELETE FROM mensajes_app
+             WHERE conversacion_id = $1
+               AND (
+                   texto LIKE '||CERRAR_TRATO||%'
+                   OR texto = '||TRATO_CERRADO||'
+               )`,
+            [conversacionId]
+        );
+
         await cliente.query(
             `DELETE FROM conversaciones_ocultas
              WHERE conversacion_id = $1 AND usuario_id = $2`,
