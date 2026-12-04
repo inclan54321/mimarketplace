@@ -15378,12 +15378,22 @@ cron.schedule('* * * * *', async () => {
             [UID_GOOGLE_DEMO, mensaje]
         );
 
-        if (aviso?.fcm_token) {
-            await admin.messaging().send({
+        if (!aviso) return;
+
+        if (!aviso.fcm_token) {
+            console.warn('[SINPE DEMO] Push omitido: el revisor no tiene token FCM');
+            return;
+        }
+
+        try {
+            const idMensaje = await admin.messaging().send({
                 token: aviso.fcm_token,
                 notification: { title: 'Cuenta verificada', body: mensaje },
                 data: { tipo: 'verificacion_cuenta' }
             });
+            console.log('[SINPE DEMO] Push aceptado por FCM:', idMensaje);
+        } catch (error) {
+            console.error('[SINPE DEMO] Push rechazado:', error.code, error.message);
         }
     } catch (error) {
         console.error('[SINPE DEMO] Error completando o notificando:', error.message);
