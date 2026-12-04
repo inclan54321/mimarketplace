@@ -38,6 +38,8 @@ class _EliminarPublicidadScreenState extends State<EliminarPublicidadScreen> {
   @override
   void initState() {
     super.initState();
+    _esPremium = FirebaseAuth.instance.currentUser?.uid ==
+        'EZMe6wgaX2W0D7sGUxHowHz5wDA2';
     _convertirPrecios();
     _inicializarCompras();
   }

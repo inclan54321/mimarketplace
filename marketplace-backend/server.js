@@ -8829,7 +8829,18 @@ app.get('/api/productos/:id', rateLimitProducto, verificarTokenOpcional, async (
         if (result.rows.length === 0) {
             return res.status(404).json({ error: 'Producto no encontrado' });
         }
-        res.json(result.rows[0]);
+        const producto = result.rows[0];
+        if (
+            producto.vendedor_verificado !== true &&
+            await tieneInsigniaSinpeDemo(
+                producto.vendedor_id,
+                req.usuarioAutenticado
+            )
+        ) {
+            producto.vendedor_verificado = true;
+        }
+
+        res.json(producto);
     } catch (error) {
         console.error('Error al obtener producto:', error);
         res.status(500).json({ error: error.message });
@@ -14838,11 +14849,14 @@ app.get('/api/usuarios/:uid/verificado', verificarTokenFirebase, async (req, res
             });
         }
 
-        const verificado = result.rows[0].verificado === true;
+        const verificadoReal = result.rows[0].verificado === true;
+        const verificadoDemo = !verificadoReal &&
+            await tieneInsigniaSinpeDemo(uid, req.usuarioAutenticado);
 
-        console.log(`>>> 🔵 [VERIFICADO] Estado consultado: ${verificado}`);
-
-        return res.json({ verificado });
+        return res.json({
+            verificado: verificadoReal || verificadoDemo,
+            verificado_demo: verificadoDemo,
+        });
 
     } catch (error) {
         console.error('>>> ❌ Error consultando verificado:', error);
@@ -14875,7 +14889,15 @@ app.get('/api/usuarios/:uid', verificarTokenFirebase, async (req, res) => {
             return res.status(404).json({ error: 'Usuario no encontrado' });
         }
 
-        res.json(result.rows[0]);
+        const perfil = result.rows[0];
+        if (
+            perfil.verificado !== true &&
+            await tieneInsigniaSinpeDemo(uid, req.usuarioAutenticado)
+        ) {
+            perfil.verificado = true;
+        }
+
+        res.json(perfil);
     } catch (error) {
         res.status(500).json({ error: error.message });
     }
@@ -15367,6 +15389,27 @@ cron.schedule('* * * * *', async () => {
         console.error('[SINPE DEMO] Error completando o notificando:', error.message);
     }
 });
+
+async function tieneInsigniaSinpeDemo(uid, quienConsulta) {
+    if (
+        uid !== UID_GOOGLE_DEMO ||
+        (quienConsulta !== UID_GOOGLE_DEMO &&
+         quienConsulta !== UID_CONTRAPARTE_GOOGLE_DEMO)
+    ) {
+        return false;
+    }
+
+    if (!await tablaSinpeDemoLista) return false;
+
+    const resultado = await pool.query(
+        `SELECT 1
+         FROM verificacion_sinpe_demo
+         WHERE usuario_id = $1 AND verificada_en IS NOT NULL`,
+        [uid]
+    );
+
+    return resultado.rowCount > 0;
+}
 
 function esParejaDemoGoogle(uid1, uid2) {
     return (

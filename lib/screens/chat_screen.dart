@@ -2460,11 +2460,13 @@ Future<void> _consultarVerificacionOtroUsuario() async {
           });
         }
 
-        await prefs.setBool(cacheKey, true);
+        if (data['verificado_demo'] != true) {
+          await prefs.setBool(cacheKey, true);
 
-        debugPrint(
-          '>>> 💾 [CACHE VERIFICADO] Guardado permanentemente',
-        );
+          debugPrint(
+            '>>> 💾 [CACHE VERIFICADO] Guardado permanentemente',
+          );
+        }
       }
     } else {
       debugPrint(
