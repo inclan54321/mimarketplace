@@ -18348,6 +18348,20 @@ app.get('/api/encuentro/conversacion/:conversacion_id', verificarTokenFirebase, 
 
         console.log('>>> ✅ [ENCUENTRO CONVERSACIÓN] Acceso autorizado');
 
+        if (req.query.solo_propuesta_aceptada === '1') {
+            const propuesta = await pool.query(
+                `SELECT id, estado
+                 FROM propuestas_encuentro
+                 WHERE conversacion_id = $1
+                   AND estado IN ('aceptada', 'confirmada')
+                 ORDER BY id DESC
+                 LIMIT 1`,
+                [conversacion_id]
+            );
+
+            return res.json({ encuentro: propuesta.rows[0] ?? null });
+        }
+
         // 🔥 PRIMERO: buscar en encuentros_agendados (fecha real del encuentro)
         const agendado = await pool.query(
             `SELECT * FROM encuentros_agendados 

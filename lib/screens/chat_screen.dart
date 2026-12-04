@@ -82,7 +82,7 @@ class ChatScreen extends StatefulWidget {
 }
 
 class _ChatScreenState extends State<ChatScreen>
-    with TickerProviderStateMixin {
+    with TickerProviderStateMixin, WidgetsBindingObserver {
   final TextEditingController _controller = TextEditingController();
   final TextEditingController _comentarioController = TextEditingController(); // 🔥 NUEVO
   final List<Map<String, String>> _mensajes = [];
@@ -993,6 +993,7 @@ class _ChatScreenState extends State<ChatScreen>
       },
       onConectado: () {
         print('>>> ✅ WS conectado');
+        _sincronizarChatVisible();
       },
       onDesconectado: () {
         print('>>> ❌ WS desconectado');
@@ -1076,6 +1077,7 @@ Future<void> _verificarCalificacion() async {
 @override
 void initState() {
   super.initState();
+  WidgetsBinding.instance.addObserver(this);
 
   // 🛡️ Mantener estable el Future de las imágenes privadas.
   _tokenImagenesFuture =
@@ -1212,8 +1214,27 @@ void initState() {
 }
 
 
+  void _sincronizarChatVisible() {
+    if (!mounted ||
+        _conversacionIdActual.isEmpty ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+
+    _cargarMensajes(_conversacionIdActual, forzar: true);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _sincronizarChatVisible();
+    }
+  }
+
 @override
 void dispose() {
+  WidgetsBinding.instance.removeObserver(this);
   _debugCartel('DISPOSE - SALIENDO DEL CHAT');
   _wsService?.desconectar(); // 🔥 CERRAR WEBSOCKET
   _ocultarCirculoGrabacion(); // 🔥 ELIMINAR OVERLAY
@@ -7522,7 +7543,11 @@ final estaOcupada = horariosOcupados.contains(keyHora);
       final idToken = await user.getIdToken();
 
       final r = await http.get(
-        Uri.parse('https://mimarketplace-production.up.railway.app/api/encuentro/conversacion/$_conversacionIdActual'),
+        Uri.https(
+          'mimarketplace-production.up.railway.app',
+          '/api/encuentro/conversacion/$_conversacionIdActual',
+          {'solo_propuesta_aceptada': '1'},
+        ),
         headers: {
           'Authorization': 'Bearer $idToken',
         },
