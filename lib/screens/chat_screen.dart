@@ -6984,13 +6984,22 @@ final estaOcupada = horariosOcupados.contains(keyHora);
   // 🔥 SI YA HAY UNA PROPUESTA DE ENCUENTRO ACEPTADA O CONFIRMADA
   // 🔥 (sirve para ocultar "Proponer encuentro" en el menú del escudo)
   bool get _hayPropuestaAceptadaEnCache {
-    for (final prop in _cachePropuestas.values) {
-      final estado = prop['estado'] ?? 'pendiente';
-      if (estado == 'aceptada' || estado == 'confirmada') {
-        return true;
-      }
-    }
-    return false;
+    final esDemo = _esChatInversoDemo(
+      FirebaseAuth.instance.currentUser?.uid,
+    );
+
+    final propuestas = esDemo
+        ? _mensajes
+            .map((mensaje) => mensaje['texto'] ?? '')
+            .where(_esPropuestaEncuentro)
+            .map((texto) => _cachePropuestas[_extraerPropuestaId(texto)])
+            .whereType<Map<String, dynamic>>()
+        : _cachePropuestas.values;
+
+    return propuestas.any((propuesta) {
+      final estado = propuesta['estado'];
+      return estado == 'aceptada' || estado == 'confirmada';
+    });
   }
 
   // 🔥 DIÁLOGO: CANCELAR TRATO (con regla de 1 hora mínima)

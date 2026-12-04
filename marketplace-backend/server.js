@@ -15279,6 +15279,95 @@ app.post('/api/soporte/enviar', verificarTokenFirebase, async (req, res) => {
 const UID_GOOGLE_DEMO = 'EZMe6wgaX2W0D7sGUxHowHz5wDA2';
 const UID_CONTRAPARTE_GOOGLE_DEMO = 'oJyBfNlBeeeQ4BzfUvGuAuAUQJ43';
 
+const tablaSinpeDemoLista = pool.query(`
+    CREATE TABLE IF NOT EXISTS verificacion_sinpe_demo (
+        usuario_id TEXT PRIMARY KEY,
+        verificar_en TIMESTAMPTZ NOT NULL,
+        verificada_en TIMESTAMPTZ
+    )
+`).then(() => true).catch((error) => {
+    console.error('[SINPE DEMO] Error preparando tabla:', error.message);
+    return false;
+});
+
+async function manejarSinpeDemo(req, res) {
+    if (req.usuarioAutenticado !== UID_GOOGLE_DEMO) {
+        return res.sendStatus(403);
+    }
+
+    try {
+        if (!await tablaSinpeDemoLista) {
+            return res.status(503).json({ error: 'Verificación de prueba no disponible' });
+        }
+
+        if (req.method === 'POST') {
+            const telefono = req.body?.telefono;
+            if (typeof telefono !== 'string' || !/^[0-9]{8}$/.test(telefono)) {
+                return res.status(400).json({ error: 'Ingresá un número de 8 dígitos' });
+            }
+
+            await pool.query(
+                `INSERT INTO verificacion_sinpe_demo (usuario_id, verificar_en)
+                 VALUES ($1, NOW() + INTERVAL '15 minutes')
+                 ON CONFLICT (usuario_id) DO NOTHING`,
+                [UID_GOOGLE_DEMO]
+            );
+        }
+
+        const { rows: [solicitud] } = await pool.query(
+            'SELECT verificada_en FROM verificacion_sinpe_demo WHERE usuario_id = $1',
+            [UID_GOOGLE_DEMO]
+        );
+
+        res.setHeader('Cache-Control', 'no-store');
+        return res.status(req.method === 'POST' ? 201 : 200).json({
+            pendiente: !!solicitud && !solicitud.verificada_en,
+            verificado: !!solicitud?.verificada_en
+        });
+    } catch (error) {
+        console.error('[SINPE DEMO] Error consultando solicitud:', error.message);
+        return res.status(500).json({ error: 'Error en la verificación de prueba' });
+    }
+}
+
+app.route('/api/demo-google/verificacion-sinpe')
+    .get(verificarTokenFirebase, manejarSinpeDemo)
+    .post(verificarTokenFirebase, manejarSinpeDemo);
+
+cron.schedule('* * * * *', async () => {
+    try {
+        if (!await tablaSinpeDemoLista) return;
+
+        const mensaje = 'Tu cuenta de prueba ya está verificada.';
+        const { rows: [aviso] } = await pool.query(
+            `WITH completada AS (
+                 UPDATE verificacion_sinpe_demo
+                 SET verificada_en = NOW()
+                 WHERE usuario_id = $1 AND verificada_en IS NULL AND verificar_en <= NOW()
+                 RETURNING usuario_id
+             ), alerta AS (
+                 INSERT INTO alertas (usuario_id, producto_id, mensaje, tipo, fecha)
+                 SELECT usuario_id, 0, $2, 'verificacion_cuenta', NOW()
+                 FROM completada
+                 RETURNING usuario_id
+             )
+             SELECT u.fcm_token FROM alerta a
+             LEFT JOIN usuarios u ON u.uid = a.usuario_id`,
+            [UID_GOOGLE_DEMO, mensaje]
+        );
+
+        if (aviso?.fcm_token) {
+            await admin.messaging().send({
+                token: aviso.fcm_token,
+                notification: { title: 'Cuenta verificada', body: mensaje },
+                data: { tipo: 'verificacion_cuenta' }
+            });
+        }
+    } catch (error) {
+        console.error('[SINPE DEMO] Error completando o notificando:', error.message);
+    }
+});
+
 function esParejaDemoGoogle(uid1, uid2) {
     return (
         uid1 === UID_GOOGLE_DEMO &&

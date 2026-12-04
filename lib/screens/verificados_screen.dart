@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:http/http.dart' as http;
@@ -23,7 +24,69 @@ class _VerificadosScreenState extends State<VerificadosScreen> {
     _estadoVerificacion = _consultarVerificacion();
   }
 
+  static const _uidRevisor = 'EZMe6wgaX2W0D7sGUxHowHz5wDA2';
+  static const _urlDemo =
+      'https://mimarketplace-production.up.railway.app/api/demo-google/verificacion-sinpe';
+
+  Timer? _consultaDemo;
+
+  bool get _esDemo => FirebaseAuth.instance.currentUser?.uid == _uidRevisor;
+
+  @override
+  void dispose() {
+    _consultaDemo?.cancel();
+    _telefonoController.dispose();
+    super.dispose();
+  }
+
+  Future<Map<String, dynamic>> _leerEstadoDemo() async {
+    final token = await FirebaseAuth.instance.currentUser?.getIdToken();
+    if (token == null || token.isEmpty) {
+      throw StateError('No hay una sesión activa');
+    }
+
+    final respuesta = await http.get(
+      Uri.parse(_urlDemo),
+      headers: {'Authorization': 'Bearer $token'},
+    ).timeout(const Duration(seconds: 10));
+
+    if (respuesta.statusCode != 200) {
+      throw StateError('No se pudo consultar la verificación de prueba');
+    }
+
+    return jsonDecode(respuesta.body) as Map<String, dynamic>;
+  }
+
+  void _programarConsultaDemo() {
+    _consultaDemo?.cancel();
+    if (!mounted || !_esDemo) return;
+
+    _consultaDemo = Timer(const Duration(seconds: 10), () async {
+      try {
+        final estado = await _leerEstadoDemo();
+        if (!mounted || !_esDemo) return;
+
+        if (estado['verificado'] == true) {
+          setState(() => _estadoVerificacion = Future<bool>.value(true));
+          return;
+        }
+      } catch (error) {
+        debugPrint('Error actualizando verificación de prueba: $error');
+      }
+
+      _programarConsultaDemo();
+    });
+  }
+
   Future<bool> _consultarVerificacion() async {
+    if (_esDemo) {
+      final estado = await _leerEstadoDemo();
+      if (mounted) {
+        _enviado = estado['pendiente'] == true;
+        if (_enviado) _programarConsultaDemo();
+      }
+      return estado['verificado'] == true;
+    }
     final usuario = FirebaseAuth.instance.currentUser;
     if (usuario == null) {
       throw StateError('No hay una sesión activa');
@@ -60,6 +123,14 @@ class _VerificadosScreenState extends State<VerificadosScreen> {
   Future<void> _confirmarPago() async {
     final l10n = AppLocalizations.of(context)!;
     final telefono = _telefonoController.text.trim();
+    final esDemo = _esDemo;
+
+    if (esDemo && !RegExp(r'^[0-9]{8}$').hasMatch(telefono)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Ingresá un número de 8 dígitos')),
+      );
+      return;
+    }
 
     if (telefono.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -80,7 +151,11 @@ class _VerificadosScreenState extends State<VerificadosScreen> {
       final idToken = await user.getIdToken();
 
       final response = await http.post(
-        Uri.parse('https://mimarketplace-production.up.railway.app/api/verificacion/solicitar'),
+        Uri.parse(
+          esDemo
+              ? _urlDemo
+              : 'https://mimarketplace-production.up.railway.app/api/verificacion/solicitar',
+        ),
         headers: {
           'Content-Type': 'application/json',
           if (idToken != null) 'Authorization': 'Bearer $idToken',
@@ -91,16 +166,27 @@ class _VerificadosScreenState extends State<VerificadosScreen> {
         }),
       );
 
+      if (!mounted) return;
+
       if (response.statusCode == 201) {
+        final verificadaDemo =
+            esDemo && jsonDecode(response.body)['verificado'] == true;
+
         setState(() {
           _enviado = true;
           _enviando = false;
+          if (verificadaDemo) {
+            _estadoVerificacion = Future<bool>.value(true);
+          }
         });
+
+        if (esDemo && !verificadaDemo) _programarConsultaDemo();
       } else {
         final data = jsonDecode(response.body);
         throw Exception(data['error'] ?? l10n.errorGenerico('Error al enviar solicitud'));
       }
     } catch (e) {
+      if (!mounted) return;
       setState(() => _enviando = false);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -251,8 +337,9 @@ class _VerificadosScreenState extends State<VerificadosScreen> {
                   ),
                 ),
                 const SizedBox(height: 12),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                if (!_esDemo)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                   decoration: BoxDecoration(
                     color: const Color(0xFF087FE8).withValues(alpha: 0.1),
                     borderRadius: BorderRadius.circular(8),
