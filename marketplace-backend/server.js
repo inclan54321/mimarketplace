@@ -15432,7 +15432,13 @@ app.post('/api/demo-google/preparar-escudo', verificarTokenFirebase, async (req,
 
         // El mensaje identifica el chat creado específicamente por esta ruta.
         const demo = await cliente.query(
-            `SELECT c.id
+            `SELECT c.id,
+                    EXISTS (
+                        SELECT 1
+                        FROM conversaciones_ocultas o
+                        WHERE o.conversacion_id = c.id
+                          AND o.usuario_id = c.usuario2_id
+                    ) AS eliminado_por_revisor
              FROM conversaciones_app c
              WHERE c.producto_id = $1
                AND c.vendedor_id = $2
@@ -15455,29 +15461,14 @@ app.post('/api/demo-google/preparar-escudo', verificarTokenFirebase, async (req,
             ]
         );
 
-        let conversacionId = demo.rows[0]?.id;
-        const arranqueId = req.get('X-Demo-Arranque') || '';
+        const chatDemo = demo.rows[0];
+        let conversacionId = chatDemo?.id;
 
-        if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(arranqueId)) {
-            await cliente.query('ROLLBACK');
-            return res.status(400).json({
-                error: 'Falta el identificador de arranque de la demo'
-            });
-        }
-
-        const arranque = await cliente.query(
-            `INSERT INTO public.demo_escudo_arranques (arranque_id)
-             VALUES ($1::uuid)
-             ON CONFLICT (arranque_id) DO NOTHING
-             RETURNING arranque_id`,
-            [arranqueId]
-        );
-
-        if (arranque.rowCount === 0) {
+        if (chatDemo && !chatDemo.eliminado_por_revisor) {
             await cliente.query('COMMIT');
             return res.json({
                 ok: true,
-                conversacion_id: conversacionId ?? null,
+                conversacion_id: conversacionId,
                 reiniciado: false
             });
         }

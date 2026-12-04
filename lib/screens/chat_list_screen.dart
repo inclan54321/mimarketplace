@@ -146,10 +146,11 @@ class _ChatListScreenState extends State<ChatListScreen>
     try {
       await preparacion;
     } catch (error) {
+      debugPrint('[DEMO GOOGLE] $error');
+    } finally {
       if (identical(_preparacionEscudoRevision, preparacion)) {
         _preparacionEscudoRevision = null;
       }
-      debugPrint('[DEMO GOOGLE] $error');
     }
   }
 
