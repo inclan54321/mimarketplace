@@ -123,10 +123,17 @@ if (process.env.REDIS_URL) {
 
         // 🔥 ESCUCHAR EVENTOS DE OTRAS RÉPLICAS
         redisSub.on('message', (channel, message) => {
+            if (channel !== 'ws:eventos') return;
+
             try {
-                const payload = JSON.parse(message);
-                const conversacionId = channel.replace('conv:', '');
-                // Solo entregar a clientes locales (sin re-publicar)
+                const { conversacion_id, payload } = JSON.parse(message);
+                const conversacionId = String(conversacion_id ?? '');
+
+                if (!/^[1-9]\d*$/.test(conversacionId) ||
+                    !payload || typeof payload !== 'object') {
+                    return;
+                }
+
                 entregarLocalmente(conversacionId, payload);
             } catch (e) {
                 console.log('>>> ❌ Error parseando mensaje de Redis:', e.message);
