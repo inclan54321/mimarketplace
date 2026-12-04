@@ -21,6 +21,7 @@ class ChatListScreen extends StatefulWidget {
 class _ChatListScreenState extends State<ChatListScreen>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   List<Map<String, dynamic>> _conversaciones = [];
+  String? _chatPresionadoId;
   List<Map<String, dynamic>> _agenda = [];
   List<Map<String, dynamic>> _encuentrosSemana = [];
   bool _isLoading = true;
@@ -997,7 +998,18 @@ class _ChatListScreenState extends State<ChatListScreen>
         return Padding(
           padding: const EdgeInsets.symmetric(vertical: 6),
           child: GestureDetector(
+            onTapDown: (_) {
+              setState(() => _chatPresionadoId = conversacionId);
+            },
+            onTapCancel: () {
+              if (_chatPresionadoId == conversacionId) {
+                setState(() => _chatPresionadoId = null);
+              }
+            },
             onLongPress: () {
+              if (_chatPresionadoId == conversacionId) {
+                setState(() => _chatPresionadoId = null);
+              }
               _mostrarMenuChat(chat, otroUsuario, conversacionId);
             },
             onTap: () async {
@@ -1029,6 +1041,9 @@ class _ChatListScreenState extends State<ChatListScreen>
 
               // 🔥 AL VOLVER DEL CHAT, RECARGAR CONVERSACIONES
               if (mounted) {
+                if (_chatPresionadoId == conversacionId) {
+                  setState(() => _chatPresionadoId = null);
+                }
                 await _cargarConversaciones();
               }
             },
@@ -1036,6 +1051,12 @@ class _ChatListScreenState extends State<ChatListScreen>
               clipBehavior: Clip.none,
               children: [
                 Container(
+              foregroundDecoration: _chatPresionadoId == conversacionId
+                  ? BoxDecoration(
+                      color: const Color(0xFF60A5FA).withValues(alpha: 0.18),
+                      borderRadius: BorderRadius.circular(20),
+                    )
+                  : null,
               padding:
                   const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               decoration: BoxDecoration(

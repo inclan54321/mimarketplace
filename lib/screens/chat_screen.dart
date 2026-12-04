@@ -554,11 +554,14 @@ class _ChatScreenState extends State<ChatScreen>
         }),
       );
       if (r.statusCode == 200) {
+        if (!mounted) return;
+
         setState(() {
           _escudoOtroRechazo = true;
           _chatBloqueado = true;
           _escudoResuelto = true;
           _escudoYoViModal = true;
+          _encuentroNoPresentado = true;
           _mostrarBotonesConfirmar = false;
           _mostrarBotonesCerrarTrato = false;
           _esperandoConfirmacionCerrarTrato = false;
@@ -610,7 +613,9 @@ class _ChatScreenState extends State<ChatScreen>
       final key = 'escudo_activo_${widget.conversacionId}';
       final activoLocal = prefs.getBool(key) ?? false;
 
-      if (mounted && _iaActiva != activoLocal) {
+      if (mounted &&
+          !_esChatInversoDemo(user.uid) &&
+          _iaActiva != activoLocal) {
         setState(() {
           _iaActiva = activoLocal;
         });
@@ -1538,6 +1543,11 @@ void dispose() {
     return f;
   }
 
+  static final _mensajesDemoEnMemoria =
+      <String, List<Map<String, String>>>{};
+  static final _propuestasDemoEnMemoria =
+      <String, Map<String, Map<String, dynamic>>>{};
+
   Future<void> _cargarMensajesInterno(
     String conversacionId, {
     bool esMensajeNuevo = false,
@@ -1560,8 +1570,32 @@ void dispose() {
     return;
   }
 
-  // 🔥 Cargar propuestas y mensajes locales antes de consultar Railway.
-  if (esPrimeraCarga) {
+  final esDemo = _esChatInversoDemo(user.uid);
+
+  if (esPrimeraCarga && esDemo) {
+    final mensajesGuardados = _mensajesDemoEnMemoria[conversacionId];
+    final propuestasGuardadas = _propuestasDemoEnMemoria[conversacionId];
+
+    if (mensajesGuardados != null) {
+      setState(() {
+        _mensajes.addAll(
+          mensajesGuardados.map((mensaje) => Map<String, String>.of(mensaje)),
+        );
+
+        if (propuestasGuardadas != null) {
+          _cachePropuestas.addAll(
+            propuestasGuardadas.map(
+              (id, propuesta) => MapEntry(id, Map<String, dynamic>.of(propuesta)),
+            ),
+          );
+        }
+
+        _isLoading = false;
+      });
+    }
+  }
+
+  if (esPrimeraCarga && !esDemo) {
     await _cargarPropuestasDesdeCache();
 
     final cacheados =
@@ -1700,7 +1734,8 @@ void dispose() {
           }
 
           _chatDesbloqueadoPorVerificacion = escudoVerificado;
-          _encuentroNoPresentado = noPresentadoBD;
+          _encuentroNoPresentado =
+              noPresentadoBD || (chatBloqueadoBD && cerradoPorEscudoBD);
         });
       }
     }
@@ -1855,10 +1890,20 @@ void dispose() {
 
       if (!mounted) return;
 
-      await _guardarMensajesEnCache(
-        conversacionId,
-        mensajesConFotos,
-      );
+      if (esDemo) {
+        _mensajesDemoEnMemoria[conversacionId] = mensajesConFotos
+            .map((mensaje) => Map<String, String>.of(mensaje))
+            .toList();
+
+        _propuestasDemoEnMemoria[conversacionId] = _cachePropuestas.map(
+          (id, propuesta) => MapEntry(id, Map<String, dynamic>.of(propuesta)),
+        );
+      } else {
+        await _guardarMensajesEnCache(
+          conversacionId,
+          mensajesConFotos,
+        );
+      }
 
       if (!mounted) return;
 
@@ -6150,9 +6195,13 @@ final estaOcupada = horariosOcupados.contains(keyHora);
                     future: archivoMapa,
                     builder: (context, snapshot) {
                       if (!snapshot.hasData) {
-                        return const Center(
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
+                        return const ColoredBox(
+                          color: Color(0xFFE2E8F0),
+                          child: Center(
+                            child: Icon(
+                              Icons.map_outlined,
+                              color: Color(0xFF64748B),
+                            ),
                           ),
                         );
                       }
@@ -6255,7 +6304,7 @@ final estaOcupada = horariosOcupados.contains(keyHora);
     );
 
     // 🔥 Fondo del color elegido alrededor de la tarjeta + miniatura
-    return Container(
+    final contenido = Container(
       margin: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
       padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
@@ -6270,6 +6319,17 @@ final estaOcupada = horariosOcupados.contains(keyHora);
         child: tarjetaConMapa,
       ),
     );
+
+    return TweenAnimationBuilder<double>(
+      key: ValueKey('entrada-propuesta-${propuesta['id']}'),
+      tween: Tween<double>(begin: 0, end: 1),
+      duration: const Duration(milliseconds: 180),
+      curve: Curves.easeOut,
+      child: contenido,
+      builder: (context, opacidad, child) {
+        return Opacity(opacity: opacidad, child: child);
+      },
+    );
   }
   // 🔥 TARJETA DE PROPUESTA: mismo diseño (imagen del asset) desde el primer frame
   Widget _buildTarjetaPropuesta(String propuestaId) {
@@ -6280,18 +6340,7 @@ final estaOcupada = horariosOcupados.contains(keyHora);
           return _buildTarjetaPropuestaDirecta(snapshot.data!);
         }
 
-        // 🔥 Cargando: misma plantilla, sin datos todavía (sin saltos de diseño)
-        return Container(
-          margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-          decoration: BoxDecoration(
-            image: const DecorationImage(
-              image: AssetImage('assets/images/escudo/plantilla_encuentro.png'),
-              fit: BoxFit.fill,
-            ),
-            borderRadius: BorderRadius.circular(12),
-          ),
-          constraints: const BoxConstraints(minHeight: 180),
-        );
+        return const SizedBox.shrink();
       },
     );
   }
@@ -8296,6 +8345,9 @@ else
     child: _envolverEscudo(EscudoSeguridadWidget(
                     estado: _conversationStatus,
                     isActive: _iaActiva,
+                    infoCompacta: _esChatInversoDemo(
+                      FirebaseAuth.instance.currentUser?.uid,
+                    ),
                     videoVistoInicial: _iaActiva,
                     emojiDesdeEstado: _conversationStatus,
                     hayPropuestaAceptada:
@@ -9299,8 +9351,13 @@ if (_esSolicitudCalificacion(mensaje['texto'] ?? '')) {
     );
   }
 
-  // 🔥 ENCUENTRO NO PRESENTADO (mensaje suave)
-  if ((mensaje['texto'] ?? '').startsWith('||ENCUENTRO_NO_PRESENTADO||')) {
+  final textoAvisoSeguridad = mensaje['texto'] ?? '';
+  final rechazoEscudo =
+      mensaje['usuario_id'] == 'SYSTEM' &&
+          textoAvisoSeguridad.startsWith('||ESCUDO_RECHAZADO||');
+
+  if (textoAvisoSeguridad.startsWith('||ENCUENTRO_NO_PRESENTADO||') ||
+      rechazoEscudo) {
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       padding: const EdgeInsets.all(16),

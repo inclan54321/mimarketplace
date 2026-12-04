@@ -15710,6 +15710,20 @@ cron.schedule('* * * * *', async () => {
                      propuesta.estado AS propuesta_estado,
                      propuesta.usuario_propone_id,
                      propuesta.usuario_recibe_id,
+                     EXISTS (
+                         SELECT 1
+                         FROM mensajes_app AS m
+                         WHERE m.conversacion_id = c.id
+                           AND m.usuario_id = 'SYSTEM'
+                           AND m.texto LIKE '||ENCUENTRO_PROPUESTA||%'
+                           AND m.fecha >= (
+                               SELECT MAX(inicio.fecha)
+                               FROM mensajes_app AS inicio
+                               WHERE inicio.conversacion_id = c.id
+                                 AND inicio.usuario_id = $3
+                                 AND inicio.texto = $4::text
+                           )
+                     ) AS ya_hubo_propuesta,
                      propuesta.fecha_actualizacion <=
                          NOW() - INTERVAL '5 minutes' AS puede_pedir_cierre,
                      GREATEST(
@@ -15754,7 +15768,7 @@ cron.schedule('* * * * *', async () => {
                        WHERE e.conversacion_id = c.id
                          AND e.estado IN ('agendado', 'tarde')
                    )`,
-                [chat.id, revisor, comprador]
+                [chat.id, revisor, comprador, MENSAJE_COMPRA_REVISION]
             );
 
             const paso = pasoResult.rows[0];
@@ -15764,7 +15778,9 @@ cron.schedule('* * * * *', async () => {
                 paso: paso ?? null,
             });
 
-            if (paso?.puede_proponer && !paso.propuesta_id) {
+            if (paso?.puede_proponer &&
+                !paso.propuesta_id &&
+                !paso.ya_hubo_propuesta) {
                 const lugar = LUGAR_ENCUENTRO_REVISION;
                 const creada = await cliente.query(
                     `INSERT INTO propuestas_encuentro (
@@ -15994,9 +16010,11 @@ app.get('/api/escudo/estado/:conversacion_id/:usuario_id', verificarTokenFirebas
             });
         }
 
-        // 🔥 Obtener los dos usuarios de la conversación
+        // Obtener los participantes y el estado de rechazo del escudo.
         const convResult = await pool.query(
-            'SELECT usuario1_id, usuario2_id FROM conversaciones_app WHERE id = $1',
+            `SELECT usuario1_id, usuario2_id, cerrado_por_escudo
+             FROM conversaciones_app
+             WHERE id = $1`,
             [conversacion_id]
         );
 
@@ -16041,7 +16059,9 @@ app.get('/api/escudo/estado/:conversacion_id/:usuario_id', verificarTokenFirebas
             e.activo === true && (!e.fecha_expiracion || new Date(e.fecha_expiracion) >= new Date())
         );
 
-        const escudoActivo = activos.length > 0;
+        const rechazoDemo = conv.cerrado_por_escudo === true &&
+            esParejaDemoGoogle(conv.usuario1_id, conv.usuario2_id);
+        const escudoActivo = activos.length > 0 && !rechazoDemo;
 
         // 🔥 Separar el registro del usuario que pregunta y del otro
         const miRegistro = result.rows.find(r => r.usuario_id === usuario_id);

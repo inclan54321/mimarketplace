@@ -17,6 +17,7 @@ class EscudoSeguridadWidget extends StatefulWidget {
   final VoidCallback onToggle;
   final VoidCallback onAdCompleted;
   final VoidCallback onInfoTap;
+  final bool infoCompacta;
   final VoidCallback? onCerrarTrato;        // 🔥 NUEVO
   final VoidCallback? onProponerEncuentro;  // 🔥 NUEVO
   final VoidCallback? onCancelarTrato;      // 🔥 NUEVO: cancelar el encuentro ya cerrado
@@ -33,6 +34,7 @@ class EscudoSeguridadWidget extends StatefulWidget {
     required this.onToggle,
     required this.onAdCompleted,
     required this.onInfoTap,
+    this.infoCompacta = false,
     this.onCerrarTrato,        // 🔥 NUEVO
     this.onProponerEncuentro,  // 🔥 NUEVO
     this.onCancelarTrato,      // 🔥 NUEVO
@@ -847,9 +849,9 @@ class _EscudoSeguridadWidgetState extends State<EscudoSeguridadWidget>
                   // 🔥 EFECTO SEGÚN EL EMOJI ACTUAL (solo si el Escudo está activo)
                   if (widget.isActive && _indiceEmojiSegunEstado != 3)
                     Transform.translate(
-                      offset: const Offset(16, 1),
+                      offset: Offset(widget.infoCompacta ? 20 : 16, 1),
                       child: Transform.scale(
-                        scale: 0.85,
+                        scale: widget.infoCompacta ? 0.65 : 0.85,
                         child: _buildEfectoAura(colorCarita),
                       ),
                     ),
@@ -857,46 +859,53 @@ class _EscudoSeguridadWidgetState extends State<EscudoSeguridadWidget>
                   // 🔥 BOTÓN DE INFORMACIÓN CON ARO LUMINOSO
                   Positioned(
                     top: 30,
-                    right: 12,
+                    right: widget.infoCompacta ? 8 : 12,
                     child: GestureDetector(
-                    onTap: widget.onInfoTap,
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 400),
-                      width: 42,
-                      height: 42,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: Colors.black.withValues(alpha: 0.3),
-                        border: Border.all(
-                          color: widget.isActive
-                              ? colorCarita
-                              : Colors.grey.shade600,
-                          width: 2,
+                      behavior: HitTestBehavior.opaque,
+                      onTap: widget.onInfoTap,
+                      child: SizedBox(
+                        width: 42,
+                        height: 42,
+                        child: Center(
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 400),
+                            width: widget.infoCompacta ? 32 : 42,
+                            height: widget.infoCompacta ? 32 : 42,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: Colors.black.withValues(alpha: 0.3),
+                              border: Border.all(
+                                color: widget.isActive
+                                    ? colorCarita
+                                    : Colors.grey.shade600,
+                                width: widget.infoCompacta ? 1.5 : 2,
+                              ),
+                              boxShadow: widget.isActive
+                                  ? [
+                                      BoxShadow(
+                                        color: colorCarita.withValues(alpha: 0.6),
+                                        blurRadius: widget.infoCompacta ? 6 : 12,
+                                        spreadRadius: widget.infoCompacta ? 0 : 1,
+                                      ),
+                                      BoxShadow(
+                                        color: colorCarita.withValues(alpha: 0.3),
+                                        blurRadius: widget.infoCompacta ? 12 : 22,
+                                        spreadRadius: widget.infoCompacta ? 1 : 4,
+                                      ),
+                                    ]
+                                  : [],
+                            ),
+                            child: Icon(
+                              Icons.info_outline,
+                              color: widget.isActive
+                                  ? colorCarita
+                                  : Colors.grey.shade500,
+                              size: widget.infoCompacta ? 16 : 20,
+                            ),
+                          ),
                         ),
-                        boxShadow: widget.isActive
-                            ? [
-                                BoxShadow(
-                                  color: colorCarita.withValues(alpha: 0.6),
-                                  blurRadius: 12,
-                                  spreadRadius: 1,
-                                ),
-                                BoxShadow(
-                                  color: colorCarita.withValues(alpha: 0.3),
-                                  blurRadius: 22,
-                                  spreadRadius: 4,
-                                ),
-                              ]
-                            : [],
-                      ),
-                      child: Icon(
-                        Icons.info_outline,
-                        color: widget.isActive
-                            ? colorCarita
-                            : Colors.grey.shade500,
-                        size: 20,
                       ),
                     ),
-                  ),
                   ),
 
 
