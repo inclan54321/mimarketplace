@@ -15386,7 +15386,8 @@ cron.schedule('* * * * *', async () => {
         }
 
         try {
-            const idMensaje = await admin.messaging().send({
+            const { getMessaging } = require('firebase-admin/messaging');
+            const idMensaje = await getMessaging().send({
                 token: aviso.fcm_token,
                 notification: { title: 'Cuenta verificada', body: mensaje },
                 data: { tipo: 'verificacion_cuenta' }
