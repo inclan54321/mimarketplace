@@ -646,8 +646,15 @@ class _ChatScreenState extends State<ChatScreen>
         if (mounted) {
           setState(() {
             // 🔥 El escudo solo se ve activo si YO acepté (o si yo lo activé)
-            final esRevisor = user.email?.trim().toLowerCase() == 'universo3dcr@gmail.com';
-_iaActiva = activoBackend && (yoAcepte || activadoPor == user.uid || esRevisor);
+            final esRevisor =
+                user.email?.trim().toLowerCase() == 'universo3dcr@gmail.com';
+            final pendienteDemo = _esChatInversoDemo(user.uid) &&
+                activoBackend &&
+                activadoPor == widget.otroUsuarioId &&
+                !yoAcepte &&
+                !otroRechazo;
+            _iaActiva = activoBackend &&
+                (yoAcepte || activadoPor == user.uid || (esRevisor && !pendienteDemo));
             // 🔥 Si el chat se desbloqueó por verificación, apagar el escudo y la grabación
             if (_chatDesbloqueadoPorVerificacion) {
               _iaActiva = false;
@@ -750,7 +757,20 @@ _iaActiva = activoBackend && (yoAcepte || activadoPor == user.uid || esRevisor);
   }
 
   // 🔥 RESTAURAR ESCUDO Y VERIFICACIÓN DESDE CACHÉ LOCAL (antes del primer frame)
+  bool _esChatInversoDemo(String? uid) {
+    return uid == 'EZMe6wgaX2W0D7sGUxHowHz5wDA2' &&
+        widget.otroUsuarioId == 'oJyBfNlBeeeQ4BzfUvGuAuAUQJ43' &&
+        widget.productoId.toString() == '44';
+  }
+
+  bool _hayEscudoActivoDemo(String uid) {
+    return _esChatInversoDemo(uid) &&
+        _escudoActivadoPor == widget.otroUsuarioId &&
+        !_escudoOtroRechazo;
+  }
+
   Future<void> _restaurarEstadoEscudo() async {
+    if (_esChatInversoDemo(FirebaseAuth.instance.currentUser?.uid)) return;
     try {
       final prefs = await SharedPreferences.getInstance();
       final activo = prefs.getBool('escudo_activo_${widget.conversacionId}') ?? false;
@@ -1629,9 +1649,11 @@ void dispose() {
           if (rEnc.statusCode == 200) {
             final dataEnc = jsonDecode(rEnc.body);
             final enc = dataEnc['encuentro'];
-            escudoVerificado = enc != null && enc['escudo_verificado'] == true;
-            // 🔥 Verificar la hora del encuentro contra la DB y programar el cierre
-            if (enc != null && enc['fecha_encuentro'] != null) {
+            final escudoDemoActivo = _hayEscudoActivoDemo(user.uid);
+            escudoVerificado =
+                !escudoDemoActivo && enc != null && enc['escudo_verificado'] == true;
+            // Programar el cierre del encuentro que corresponde al estado actual.
+            if (!escudoDemoActivo && enc != null && enc['fecha_encuentro'] != null) {
               _programarCierreVentana(enc['fecha_encuentro'].toString());
             }
           }

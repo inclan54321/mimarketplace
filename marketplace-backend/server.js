@@ -11376,6 +11376,30 @@ app.put('/api/conversaciones/:id/leer', verificarTokenFirebase, async (req, res)
             [id]
         );
 
+        if (usuario_id === UID_GOOGLE_DEMO) {
+            await pool.query(
+                `UPDATE conversaciones_app c
+                 SET demo_escudo_abierto_en = NOW()
+                 WHERE c.id = $1
+                   AND c.usuario1_id = $2
+                   AND c.usuario2_id = $3
+                   AND c.vendedor_id = $3
+                   AND c.producto_id = $4
+                   AND c.demo_escudo_abierto_en IS NULL
+                   AND EXISTS (
+                       SELECT 1
+                       FROM mensajes_app m
+                       WHERE m.conversacion_id = c.id
+                         AND m.usuario_id = $2
+                         AND m.texto = $5
+                   )`,
+                [
+                    id, UID_CONTRAPARTE_GOOGLE_DEMO, UID_GOOGLE_DEMO,
+                    PRODUCTO_REVISION_GOOGLE, MENSAJE_COMPRA_REVISION
+                ]
+            );
+        }
+
         console.log(`>>> ✅ Conversación ${id} marcada como leída por ${usuario_id}`);
         res.json({ success: true });
     } catch (error) {
@@ -15313,7 +15337,7 @@ async function enviarMensajeEscudoDemo(conversacionId, usuarioId, repetir = fals
              )
              INSERT INTO mensajes_app
                  (conversacion_id, usuario_id, texto, imagen, fecha)
-             SELECT $1, $2, paso.mensaje, NULL, NOW()
+             SELECT $1, $2::text, paso.mensaje, NULL, NOW()
              FROM paso
              WHERE (
                  SELECT COUNT(DISTINCT usuario_id)
@@ -15492,7 +15516,8 @@ app.post('/api/demo-google/preparar-escudo', verificarTokenFirebase, async (req,
             `UPDATE conversaciones_app
              SET chat_bloqueado = FALSE,
                  cerrado_por_escudo = FALSE,
-                 cerrado_por_no_presentado = FALSE
+                 cerrado_por_no_presentado = FALSE,
+                 demo_escudo_abierto_en = NULL
              WHERE id = $1`,
             [conversacionId]
         );
@@ -15590,7 +15615,7 @@ cron.schedule('* * * * *', async () => {
                AND c.usuario2_id = $1
                AND c.vendedor_id = $1
                AND c.producto_id = $3
-               AND c.ultimo_leido_usuario2 >= inicio.fecha
+               AND c.demo_escudo_abierto_en IS NOT NULL
                AND c.chat_bloqueado IS NOT TRUE
                AND c.cerrado_por_escudo IS NOT TRUE
                AND c.cerrado_por_no_presentado IS NOT TRUE
@@ -15613,7 +15638,7 @@ cron.schedule('* * * * *', async () => {
                      propuesta.fecha_actualizacion <=
                          NOW() - INTERVAL '5 minutes' AS puede_pedir_cierre,
                      GREATEST(
-                         c.ultimo_leido_usuario2,
+                         c.demo_escudo_abierto_en,
                          (
                              SELECT MAX(m.fecha)
                              FROM mensajes_app m
