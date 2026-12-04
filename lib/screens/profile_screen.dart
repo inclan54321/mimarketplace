@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import '../l10n/generated/app_localizations.dart';
+import 'dart:async';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:camera/camera.dart';
 import 'package:smart_liveliness_detection/smart_liveliness_detection.dart';
 
@@ -41,7 +43,13 @@ class ProfileScreen extends StatefulWidget {
   State<ProfileScreen> createState() => _ProfileScreenState();
 }
 
-class _ProfileScreenState extends State<ProfileScreen> {
+class _ProfileScreenState extends State<ProfileScreen>
+    with WidgetsBindingObserver {
+  static const _uidRevisor = 'EZMe6wgaX2W0D7sGUxHowHz5wDA2';
+  StreamSubscription<RemoteMessage>? _pushVerificacionRevisor;
+
+  bool get _esRevisor =>
+      FirebaseAuth.instance.currentUser?.uid == _uidRevisor;
   int _selectedTab = 0;
   String? _fotoPerfilUrl;
   List<Producto> _misProductos = [];
@@ -79,13 +87,38 @@ void initState() {
 
   _cargarEstiloGuardado();
   _cargarFotoPerfil();
-  _cargarVerificadoDeCache();
+  if (_esRevisor) {
+    WidgetsBinding.instance.addObserver(this);
+    _pushVerificacionRevisor = FirebaseMessaging.onMessage.listen((mensaje) {
+      if (mounted &&
+          _esRevisor &&
+          mensaje.data['tipo'] == 'verificacion_cuenta') {
+        unawaited(_cargarEstadoVerificado());
+      }
+    });
+  } else {
+    _cargarVerificadoDeCache();
+  }
   _cargarEstadoVerificado();
   _cargarMisProductos();
   _cargarFavoritos();
   _cargarCalificaciones();
   _cargarMasVistos();
   _precargarImagenPerfil();
+}
+
+@override
+void didChangeAppLifecycleState(AppLifecycleState state) {
+  if (state == AppLifecycleState.resumed && _esRevisor) {
+    unawaited(_cargarEstadoVerificado());
+  }
+}
+
+@override
+void dispose() {
+  WidgetsBinding.instance.removeObserver(this);
+  _pushVerificacionRevisor?.cancel();
+  super.dispose();
 }
 
 // 🎨 Cargar estilo guardado
@@ -706,9 +739,11 @@ Future<void> _cargarEstadoVerificado() async {
     if (r.statusCode == 200) {
       final data = jsonDecode(r.body);
       print('>>> VERIFICADO campo: ${data['verificado']}');
-      SharedPreferences.getInstance().then(
-        (p) => p.setBool('verificado_${user.uid}', data['verificado'] == true),
-      );
+      if (user.uid != _uidRevisor) {
+        SharedPreferences.getInstance().then(
+          (p) => p.setBool('verificado_${user.uid}', data['verificado'] == true),
+        );
+      }
       if (mounted) {
         setState(() {
           _esVerificado = data['verificado'] == true;

@@ -29,10 +29,17 @@ class _ImpulsarScreenState extends State<ImpulsarScreen> {
   bool _procesandoCompra = false;
   final Set<String> _comprasProcesadas = {};
 
+  bool get _esRevisor =>
+      FirebaseAuth.instance.currentUser?.uid == 'EZMe6wgaX2W0D7sGUxHowHz5wDA2';
+
   @override
   void initState() {
     super.initState();
-    _inicializarCompras();
+    if (_esRevisor) {
+      _cargandoProducto = false;
+    } else {
+      _inicializarCompras();
+    }
   }
 
   Future<void> _inicializarCompras() async {
@@ -347,7 +354,7 @@ class _ImpulsarScreenState extends State<ImpulsarScreen> {
           SizedBox(
             width: double.infinity,
             child: ElevatedButton.icon(
-              onPressed: (_productoImpulso == null ||
+              onPressed: ((!_esRevisor && _productoImpulso == null) ||
                           _cargandoProducto ||
                           _procesandoCompra)
                   ? null
@@ -367,7 +374,9 @@ class _ImpulsarScreenState extends State<ImpulsarScreen> {
                     ? AppLocalizations.of(context)!.procesando
                     : (_cargandoProducto
                         ? AppLocalizations.of(context)!.cargando
-                        : AppLocalizations.of(context)!.impulsarAhora),
+                        : (_esRevisor
+                            ? 'Impulsar de prueba'
+                            : AppLocalizations.of(context)!.impulsarAhora)),
                 style: const TextStyle(
                     fontSize: 16, fontWeight: FontWeight.bold),
               ),
@@ -664,6 +673,11 @@ class _ImpulsarScreenState extends State<ImpulsarScreen> {
       return;
     }
 
+    if (_esRevisor) {
+      await _enviarImpulso(null, modoDemo: true);
+      return;
+    }
+
     if (_productoImpulso == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -733,14 +747,19 @@ class _ImpulsarScreenState extends State<ImpulsarScreen> {
       return;
     }
 
-    if (_procesandoCompra) {
-      debugPrint('>>> ⏭️ Ya hay una compra en proceso, ignorando');
+    await _enviarImpulso(token);
+  }
+
+  Future<void> _enviarImpulso(String? token, {bool modoDemo = false}) async {
+    if (_procesandoCompra || _productoSeleccionado == null) {
+      debugPrint('>>> ⏭️ Impulso en curso o sin artículo seleccionado');
       return;
     }
 
     if (!mounted) return;
     setState(() => _procesandoCompra = true);
 
+    bool dialogoCargaAbierto = true;
     // Loading
     showDialog(
       context: context,
@@ -759,12 +778,14 @@ class _ImpulsarScreenState extends State<ImpulsarScreen> {
         },
         body: jsonEncode({
           'usuario_id': user?.uid,
-          'purchase_token': token,
+          if (modoDemo) 'modo_demo': true,
+          if (token != null) 'purchase_token': token,
         }),
       );
 
       if (!mounted) return;
       Navigator.of(context, rootNavigator: true).pop(); // cerrar loading
+      dialogoCargaAbierto = false;
 
       if (response.statusCode == 200) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -794,10 +815,9 @@ class _ImpulsarScreenState extends State<ImpulsarScreen> {
       }
     } catch (e) {
       if (!mounted) return;
-      // Cerrar loading si sigue abierto
-      try {
+      if (dialogoCargaAbierto) {
         Navigator.of(context, rootNavigator: true).pop();
-      } catch (_) {}
+      }
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Error: $e'), backgroundColor: Colors.red),
       );

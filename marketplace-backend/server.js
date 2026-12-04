@@ -8710,11 +8710,13 @@ app.get('/api/productos/impulsados', verificarTokenOpcional, async (req, res) =>
 app.post('/api/productos/:id/impulsar', verificarTokenFirebase, async (req, res) => {
   try {
     const { id } = req.params;
-    const { usuario_id, purchase_token } = req.body;
+    const { usuario_id, purchase_token, modo_demo } = req.body;
+    const impulsoDemo =
+      modo_demo === true && req.usuarioAutenticado === UID_GOOGLE_DEMO;
 
     console.log('>>> IMPULSAR: producto', id, 'usuario', usuario_id);
 
-    if (!usuario_id || !purchase_token) {
+    if (!usuario_id || (!impulsoDemo && !purchase_token)) {
       return res.status(400).json({ error: 'Falta usuario_id o purchase_token' });
     }
 
@@ -8731,6 +8733,7 @@ app.post('/api/productos/:id/impulsar', verificarTokenFirebase, async (req, res)
       return res.status(403).json({ error: 'No tenés permiso sobre este producto' });
     }
 
+    if (!impulsoDemo) {
     // 🔥 VERIFICAR EL PAGO CON GOOGLE PLAY DEVELOPER API
     const { google } = require('googleapis');
     let auth;
@@ -8778,6 +8781,8 @@ app.post('/api/productos/:id/impulsar', verificarTokenFirebase, async (req, res)
       // No bloqueamos el impulso por esto, pero lo registramos
     }
 
+    }
+
     // 🔥 AHORA SÍ: DAR EL IMPULSO
     await pool.query(
       'UPDATE productos_impulsados SET activo = FALSE WHERE producto_id = $1',
@@ -8790,7 +8795,10 @@ app.post('/api/productos/:id/impulsar', verificarTokenFirebase, async (req, res)
       [id, usuario_id]
     );
 
-    console.log('>>> ✅ IMPULSO CREADO CON PAGO VERIFICADO:', result.rows[0]);
+    console.log(
+      impulsoDemo ? '>>> ✅ IMPULSO DE PRUEBA CREADO:' : '>>> ✅ IMPULSO CREADO CON PAGO VERIFICADO:',
+      result.rows[0]
+    );
     res.json({ success: true, impulso: result.rows[0] });
 
   } catch (error) {
