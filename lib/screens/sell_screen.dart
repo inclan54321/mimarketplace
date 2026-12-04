@@ -14,6 +14,7 @@ class SellScreen extends StatefulWidget {
 class _SellScreenState extends State<SellScreen> {
   final TextEditingController _busquedaController = TextEditingController();
   String _filtro = '';
+  String? _categoriaPresionada;
 
   @override
   void initState() {
@@ -407,26 +408,39 @@ class _SellScreenState extends State<SellScreen> {
     final data = categoriasConSubcategorias[categoria]!;
     final colorInicio = data['colorInicio'] as Color;
     final colorFin = data['colorFin'] as Color;
+    final presionada = _categoriaPresionada == categoria;
 
     return GestureDetector(
+      onTapDown: (_) {
+        setState(() => _categoriaPresionada = categoria);
+      },
+      onTapCancel: () {
+        if (_categoriaPresionada == categoria) {
+          setState(() => _categoriaPresionada = null);
+        }
+      },
       onTap: () async {
-        // 🔥 Cerrar el teclado de forma dura
-        FocusManager.instance.primaryFocus?.unfocus();
-        SystemChannels.textInput.invokeMethod('TextInput.hide');
+        try {
+          FocusManager.instance.primaryFocus?.unfocus();
+          SystemChannels.textInput.invokeMethod('TextInput.hide');
 
-        // 🔥 Esperar un frame para que el teclado se cierre antes de navegar
-        await Future.delayed(const Duration(milliseconds: 150));
-        if (!context.mounted) return;
+          await Future.delayed(const Duration(milliseconds: 150));
+          if (!context.mounted) return;
 
-        Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (context) => MapaEntregaScreen(
-              categoria: categoria,
-              subcategoria: categoria, // 🔥 Se usa la categoría como subcategoría
+          await Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (context) => MapaEntregaScreen(
+                categoria: categoria,
+                subcategoria: categoria,
+              ),
             ),
-          ),
-        );
+          );
+        } finally {
+          if (mounted && _categoriaPresionada == categoria) {
+            setState(() => _categoriaPresionada = null);
+          }
+        }
       },
       child: Container(
         height: 140,
@@ -534,6 +548,16 @@ class _SellScreenState extends State<SellScreen> {
                 bottom: 12,
                 right: 12,
                 child: Container(
+                  foregroundDecoration: presionada
+                      ? BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.18),
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.72),
+                            width: 1.5,
+                          ),
+                        )
+                      : null,
                   padding: const EdgeInsets.symmetric(
                     horizontal: 14,
                     vertical: 8,

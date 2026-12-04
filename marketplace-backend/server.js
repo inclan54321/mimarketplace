@@ -5576,8 +5576,7 @@ cron.schedule('* * * * *', async () => {
 
         const tardanza = pendientes.rows[0];
 
-        if (tardanza.usuario_id === UID_GOOGLE_DEMO ||
-            tardanza.usuario_id === UID_CONTRAPARTE_GOOGLE_DEMO) {
+        if (tardanza.usuario_id === UID_CONTRAPARTE_GOOGLE_DEMO) {
             const { rows } = await cliente.query(
                 `SELECT usuario1_id, usuario2_id
                  FROM encuentros_agendados
@@ -6252,10 +6251,10 @@ cron.schedule('* * * * *', async () => {
         for (const enc of marcadosNoPresentado.rows) {
             console.log(`>>> 🚫 Encuentro ${enc.id} marcado como no_presentado`);
 
-            // Los encuentros de demostración no generan sanciones por ausencia.
+            // En la demo, solo la contraparte queda exenta de asistencia.
             const usuariosParaContabilizar =
                 esParejaDemoGoogle(enc.usuario1_id, enc.usuario2_id)
-                    ? []
+                    ? [UID_GOOGLE_DEMO]
                     : [enc.usuario1_id, enc.usuario2_id];
 
             for (const uid of usuariosParaContabilizar) {
@@ -19518,8 +19517,11 @@ app.post('/api/encuentro/verificar-facial', verificarTokenFirebase, async (req, 
             clienteFacial.release();
         }
 
-        // Registrar tardanzas solo fuera de los encuentros de demostración.
-        if (aprobado === true && !esParejaDemoGoogle(usuario_id, otroIdInicial)) {
+        const contraparteDemoExenta =
+            usuario_id === UID_CONTRAPARTE_GOOGLE_DEMO &&
+            esParejaDemoGoogle(usuario_id, otroIdInicial);
+
+        if (aprobado === true && !contraparteDemoExenta) {
             const cliente = await pool.connect();
             let tardanzaRegistrada = false;
             let generarAdvertencia = false;
@@ -20487,6 +20489,41 @@ app.post('/api/encuentro/:id/confirmar-identidad', verificarTokenFirebase, async
                     '✅ Ambos confirmaron. Chat desbloqueado. Nos vemos en el encuentro.'
                 ]
             );
+        }
+
+        if (ambos && esParejaDemoGoogle(e.usuario1_id, e.usuario2_id)) {
+            try {
+                const aviso = await pool.query(
+                    `INSERT INTO mensajes_app
+                         (conversacion_id, usuario_id, texto, imagen, fecha)
+                     SELECT enc.conversacion_id, $2::text, $3::text, '', NOW()
+                     FROM encuentros_agendados enc
+                     WHERE enc.id = $1
+                       AND NOT EXISTS (
+                           SELECT 1
+                           FROM mensajes_app m
+                           WHERE m.conversacion_id = enc.conversacion_id
+                             AND m.usuario_id = $2::text
+                             AND m.texto = $3::text
+                       )
+                     RETURNING *`,
+                    [
+                        id,
+                        UID_CONTRAPARTE_GOOGLE_DEMO,
+                        'Ya terminamos la verificación. Ahora podemos hablar por acá.'
+                    ]
+                );
+
+                const mensaje = aviso.rows[0];
+                if (mensaje) {
+                    global.broadcast(mensaje.conversacion_id, {
+                        tipo: 'nuevo_mensaje',
+                        mensaje,
+                    });
+                }
+            } catch (error) {
+                console.error('[DEMO GOOGLE] Error al avisar que el chat se desbloqueó:', error.message);
+            }
         }
 
         res.json({ success: true, ambos_confirmaron: ambos });
