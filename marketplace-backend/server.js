@@ -15456,6 +15456,31 @@ app.post('/api/demo-google/preparar-escudo', verificarTokenFirebase, async (req,
         );
 
         let conversacionId = demo.rows[0]?.id;
+        const arranqueId = req.get('X-Demo-Arranque') || '';
+
+        if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(arranqueId)) {
+            await cliente.query('ROLLBACK');
+            return res.status(400).json({
+                error: 'Falta el identificador de arranque de la demo'
+            });
+        }
+
+        const arranque = await cliente.query(
+            `INSERT INTO public.demo_escudo_arranques (arranque_id)
+             VALUES ($1::uuid)
+             ON CONFLICT (arranque_id) DO NOTHING
+             RETURNING arranque_id`,
+            [arranqueId]
+        );
+
+        if (arranque.rowCount === 0) {
+            await cliente.query('COMMIT');
+            return res.json({
+                ok: true,
+                conversacion_id: conversacionId ?? null,
+                reiniciado: false
+            });
+        }
 
         if (!conversacionId) {
             const creada = await cliente.query(
@@ -18775,6 +18800,99 @@ app.post('/api/encuentro/cancelar/:id', verificarTokenFirebase, async (req, res)
 // ✅ CONFIRMACIÓN DE ASISTENCIA (1 hora antes)
 // ============================================================
 
+// La contraparte confirma 45 minutos antes en los encuentros de demo.
+cron.schedule('* * * * *', async () => {
+    try {
+        const confirmadas = await pool.query(
+            `WITH candidatos AS (
+                SELECT e.id, e.lugar_nombre
+                FROM encuentros_agendados e
+                WHERE e.estado = 'agendado'
+                  AND e.recordatorio_10m_enviado IS NOT TRUE
+                  AND e.fecha_encuentro >
+                      (NOW() AT TIME ZONE 'America/Costa_Rica') + INTERVAL '10 minutes'
+                  AND e.fecha_encuentro <=
+                      (NOW() AT TIME ZONE 'America/Costa_Rica') + INTERVAL '45 minutes'
+                  AND (
+                      (e.usuario1_id = $1::text AND e.usuario2_id = $2::text)
+                      OR (e.usuario1_id = $2::text AND e.usuario2_id = $1::text)
+                  )
+                  AND NOT EXISTS (
+                      SELECT 1
+                      FROM asistencias_encuentro a
+                      WHERE a.encuentro_id = e.id
+                        AND a.usuario_id = $2::text
+                        AND a.confirmado IS TRUE
+                  )
+                FOR UPDATE OF e SKIP LOCKED
+            ),
+            asistencia AS (
+                INSERT INTO asistencias_encuentro
+                    (encuentro_id, usuario_id, confirmado, fecha_confirmacion)
+                SELECT id, $2::text, TRUE, NOW()
+                FROM candidatos
+                ON CONFLICT (encuentro_id, usuario_id)
+                DO UPDATE SET
+                    confirmado = TRUE,
+                    fecha_confirmacion = NOW()
+                WHERE asistencias_encuentro.confirmado IS DISTINCT FROM TRUE
+                RETURNING encuentro_id
+            ),
+            avisos AS (
+                INSERT INTO alertas
+                    (usuario_id, producto_id, encuentro_id, mensaje, tipo, fecha)
+                SELECT
+                    $1::text, 0, a.encuentro_id,
+                    '✅ ' || COALESCE(NULLIF(comprador.nombre, ''), 'Tu contraparte de prueba')
+                    || ' confirmó que asistirá al encuentro.'
+                    || CASE WHEN c.lugar_nombre IS NOT NULL AND c.lugar_nombre <> ''
+                            THEN E'\\n📍 ' || c.lugar_nombre ELSE '' END
+                    || CASE WHEN EXISTS (
+                           SELECT 1
+                           FROM asistencias_encuentro propia
+                           WHERE propia.encuentro_id = a.encuentro_id
+                             AND propia.usuario_id = $1::text
+                             AND propia.confirmado IS TRUE
+                       ) THEN '' ELSE E'\\n\\nConfirmá tu asistencia también.' END,
+                    'confirmacion_asistencia', NOW()
+                FROM asistencia a
+                JOIN candidatos c ON c.id = a.encuentro_id
+                LEFT JOIN usuarios comprador ON comprador.uid = $2::text
+                RETURNING encuentro_id, mensaje
+            )
+            SELECT avisos.encuentro_id, avisos.mensaje, revisor.fcm_token
+            FROM avisos
+            LEFT JOIN usuarios revisor ON revisor.uid = $1::text`,
+            [UID_GOOGLE_DEMO, UID_CONTRAPARTE_GOOGLE_DEMO]
+        );
+
+        for (const aviso of confirmadas.rows) {
+            console.log(`[DEMO GOOGLE] Asistencia de la contraparte confirmada: encuentro ${aviso.encuentro_id}`);
+
+            if (!aviso.fcm_token) continue;
+
+            try {
+                const { getMessaging } = require('firebase-admin/messaging');
+                await getMessaging().send({
+                    token: aviso.fcm_token,
+                    notification: {
+                        title: '✅ Confirmación de asistencia',
+                        body: aviso.mensaje,
+                    },
+                    data: {
+                        tipo: 'confirmacion_asistencia',
+                        encuentro_id: String(aviso.encuentro_id),
+                    },
+                });
+            } catch (error) {
+                console.error('[DEMO GOOGLE] Error enviando push de asistencia:', error.message);
+            }
+        }
+    } catch (error) {
+        console.error('[DEMO GOOGLE] Error confirmando asistencia:', error.message);
+    }
+});
+
 app.post('/api/encuentro/:id/confirmar-asistencia', verificarTokenFirebase, async (req, res) => {
     const cliente = await pool.connect();
     let transaccionActiva = false;
@@ -19649,22 +19767,7 @@ app.post('/api/encuentro/verificar-facial', verificarTokenFirebase, async (req, 
                             [encuentro_id, otroId, usuario_id]
                         );
 
-                        const nombreOtroRes = await pool.query(
-                            'SELECT nombre FROM usuarios WHERE uid = $1',
-                            [otroId]
-                        );
-                        const nombreB = nombreOtroRes.rows[0]?.nombre || 'El otro usuario';
 
-                        // Alerta 1: B confirmó tu identidad
-                        await pool.query(
-                            `INSERT INTO alertas (usuario_id, producto_id, encuentro_id, mensaje, tipo, fecha)
-                             VALUES ($1, 0, $2, $3, 'verificar_identidad', NOW())`,
-                            [
-                                usuario_id,
-                                encuentro_id,
-                                `✅ ${nombreB} vio tu selfie y confirmó tu identidad.`
-                            ]
-                        );
 
                         console.log('>>> 🛡️ Revisor: confirmación de la contraparte simulada.');
                     }
@@ -19687,6 +19790,18 @@ app.post('/api/encuentro/verificar-facial', verificarTokenFirebase, async (req, 
                             `🔍 Verificá la identidad de ${nombreOtro}.\n\nTocá el botón para comparar la foto de perfil con la selfie que se tomó.`
                         ]
                     );
+
+                    if (esRevisorSelfie) {
+                        await pool.query(
+                            `INSERT INTO alertas (usuario_id, producto_id, encuentro_id, mensaje, tipo, fecha)
+                             VALUES ($1, 0, $2, $3, 'identidad_confirmada', NOW())`,
+                            [
+                                usuario_id,
+                                encuentro_id,
+                                `✅ ${nombreOtro} vio tu selfie y confirmó tu identidad.`
+                            ]
+                        );
+                    }
 
                     // Alerta para el OTRO: "Verificá la identidad de [yo]"
                     await pool.query(

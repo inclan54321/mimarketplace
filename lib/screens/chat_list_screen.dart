@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:uuid/uuid.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:http/http.dart' as http;
 import 'dart:async';
@@ -118,6 +119,7 @@ class _ChatListScreenState extends State<ChatListScreen>
   }
 
   static const _uidRevisorGoogle = 'EZMe6wgaX2W0D7sGUxHowHz5wDA2';
+  static final String _arranqueEscudoRevision = const Uuid().v4();
   static Future<void>? _preparacionEscudoRevision;
 
   Future<void> _prepararEscudoRevision(String uid, String? idToken) async {
@@ -129,7 +131,10 @@ class _ChatListScreenState extends State<ChatListScreen>
           'mimarketplace-production.up.railway.app',
           '/api/demo-google/preparar-escudo',
         ),
-        headers: {'Authorization': 'Bearer $idToken'},
+        headers: {
+          'Authorization': 'Bearer $idToken',
+          'X-Demo-Arranque': _arranqueEscudoRevision,
+        },
       ).timeout(const Duration(seconds: 10));
 
       if (respuesta.statusCode != 200) {
