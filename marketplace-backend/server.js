@@ -18841,6 +18841,13 @@ cron.schedule('* * * * *', async () => {
                       (e.usuario1_id = $1::text AND e.usuario2_id = $2::text)
                       OR (e.usuario1_id = $2::text AND e.usuario2_id = $1::text)
                   )
+                  AND EXISTS (
+                      SELECT 1
+                      FROM asistencias_encuentro AS asistencia_revisor
+                      WHERE asistencia_revisor.encuentro_id = e.id
+                        AND asistencia_revisor.usuario_id = $1::text
+                        AND asistencia_revisor.confirmado IS TRUE
+                  )
                   AND NOT EXISTS (
                       SELECT 1
                       FROM asistencias_encuentro a
