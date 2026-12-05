@@ -13707,6 +13707,31 @@ const productoModerado = result.rows[0];
             );
         }
 
+        try {
+            const { rows } = await pool.query(
+                'SELECT fcm_token FROM usuarios WHERE uid = $1',
+                [productoModerado.vendedor_id]
+            );
+            const token = rows[0]?.fcm_token;
+
+            if (token) {
+                const { getMessaging } = require('firebase-admin/messaging');
+                await getMessaging().send({
+                    token,
+                    data: {
+                        tipo: 'edicion_producto_procesada',
+                        producto_id: String(productoModerado.id),
+                        usuario_id: String(productoModerado.vendedor_id),
+                    },
+                });
+            }
+        } catch (errorAviso) {
+            console.warn(
+                '[PRODUCTO EDITADO] Aviso no enviado:',
+                errorAviso.code || errorAviso.message
+            );
+        }
+
     } catch (error) {
         console.error('>>> ❌ ERROR MODERANDO PRODUCTO EDITADO:', error);
 

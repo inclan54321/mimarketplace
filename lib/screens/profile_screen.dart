@@ -70,6 +70,22 @@ class _ProfileScreenState extends State<ProfileScreen>
   EstiloPerfil _estiloActual = EstiloPerfil.atardecer;
   bool _subiendoFoto = false;
   bool _esVerificado = false;
+  StreamSubscription<RemoteMessage>? _avisoEdicionProducto;
+  int _versionCargaMisProductos = 0;
+
+  void _escucharEdicionProducto() {
+    _avisoEdicionProducto = FirebaseMessaging.onMessage.listen((mensaje) {
+      final uid = FirebaseAuth.instance.currentUser?.uid;
+      if (!mounted ||
+          uid == null ||
+          mensaje.data['usuario_id'] != uid ||
+          mensaje.data['tipo'] != 'edicion_producto_procesada') {
+        return;
+      }
+
+      unawaited(_cargarMisProductos(silencioso: true));
+    });
+  }
 
 
 
@@ -84,6 +100,8 @@ class _ProfileScreenState extends State<ProfileScreen>
  @override
 void initState() {
   super.initState();
+  _escucharEdicionProducto();
+  _escucharEdicionProducto();
 
   _cargarEstiloGuardado();
   _cargarFotoPerfil();
@@ -118,6 +136,7 @@ void didChangeAppLifecycleState(AppLifecycleState state) {
 void dispose() {
   WidgetsBinding.instance.removeObserver(this);
   _pushVerificacionRevisor?.cancel();
+  _avisoEdicionProducto?.cancel();
   super.dispose();
 }
 
@@ -334,7 +353,8 @@ Future<void> _cargarMasVistos() async {
   }
 
   // ============ 🔥 CARGAR MIS PRODUCTOS CON CACHÉ ============
-  Future<void> _cargarMisProductos() async {
+  Future<void> _cargarMisProductos({bool silencioso = false}) async {
+    final version = ++_versionCargaMisProductos;
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) {
       setState(() => _isLoading = false);
@@ -343,9 +363,14 @@ Future<void> _cargarMasVistos() async {
 
     final prefs = await SharedPreferences.getInstance();
     final cacheKey = 'mis_productos_${user.uid}';
+    bool cargaVigente() =>
+        mounted &&
+        version == _versionCargaMisProductos &&
+        FirebaseAuth.instance.currentUser?.uid == user.uid;
 
-    // ✅ 1. MOSTRAR CACHÉ PRIMERO (RÁPIDO)
-    final cached = prefs.getString(cacheKey);
+    if (!cargaVigente()) return;
+
+    final cached = silencioso ? null : prefs.getString(cacheKey);
     if (cached != null) {
       try {
         final List data = jsonDecode(cached);
@@ -394,7 +419,9 @@ Future<void> _cargarMasVistos() async {
       
       // Guardar en caché
       final productosJson = jsonEncode(productos.map((p) => p.toJson()).toList());
+      if (!cargaVigente()) return;
       await prefs.setString(cacheKey, productosJson);
+      if (!cargaVigente()) return;
       
       setState(() {
         _misProductos = productos;
@@ -402,6 +429,7 @@ Future<void> _cargarMasVistos() async {
       });
     } catch (e) {
       print('Error al cargar productos: $e');
+      if (!cargaVigente() || silencioso) return;
       setState(() => _isLoading = false);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Error al cargar productos: $e'), backgroundColor: Colors.red),

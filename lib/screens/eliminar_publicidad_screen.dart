@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'dart:ui' as ui;
 import 'dart:async';
 import 'dart:convert';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:http/http.dart' as http;
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:intl/intl.dart';
@@ -34,6 +35,7 @@ class _EliminarPublicidadScreenState extends State<EliminarPublicidadScreen> {
   bool _esPremium = false;
   bool _consultandoPremium = false;
   bool _errorPremium = false;
+  Timer? _timerVencimientoPremium;
   bool _procesandoCompra = false;
   final Set<String> _comprasProcesadas = {};
 
@@ -88,8 +90,27 @@ class _EliminarPublicidadScreenState extends State<EliminarPublicidadScreen> {
     });
   }
 
+  void _programarVencimientoPremium(DateTime? vencimiento, String uid) {
+    _timerVencimientoPremium?.cancel();
+    if (vencimiento == null) return;
+
+    final restante = vencimiento.difference(DateTime.now());
+    _timerVencimientoPremium = Timer(
+      restante.isNegative ? Duration.zero : restante,
+      () {
+        if (!mounted || FirebaseAuth.instance.currentUser?.uid != uid) return;
+        setState(() => _esPremium = false);
+        unawaited(_consultarEstadoPremium());
+      },
+    );
+  }
+
   Future<void> _consultarEstadoPremium() async {
-    if (_consultandoPremium) return;
+    if (!mounted || _consultandoPremium) return;
+
+    final user = FirebaseAuth.instance.currentUser;
+    bool mismaCuenta() =>
+        mounted && FirebaseAuth.instance.currentUser?.uid == user?.uid;
 
     setState(() {
       _consultandoPremium = true;
@@ -97,11 +118,27 @@ class _EliminarPublicidadScreenState extends State<EliminarPublicidadScreen> {
     });
 
     try {
-      final user = FirebaseAuth.instance.currentUser;
-      final token = await user?.getIdToken();
-      if (user == null || token == null) {
-        throw StateError('No hay una sesión activa');
+      if (user == null) throw StateError('No hay una sesión activa');
+
+      final clave = 'premium_vencimiento_v1_${user.uid}';
+      SharedPreferences? prefs;
+
+      try {
+        prefs = await SharedPreferences.getInstance();
+      } catch (error) {
+        debugPrint('[PREMIUM] Error leyendo caché: $error');
       }
+
+      if (!mismaCuenta()) return;
+
+      final guardado = DateTime.tryParse(prefs?.getString(clave) ?? '');
+      if (guardado != null && guardado.isAfter(DateTime.now())) {
+        setState(() => _esPremium = true);
+        _programarVencimientoPremium(guardado, user.uid);
+      }
+
+      final token = await user.getIdToken();
+      if (token == null) throw StateError('No se pudo validar la sesión');
 
       final respuesta = await http.get(
         Uri.https(
@@ -111,6 +148,7 @@ class _EliminarPublicidadScreenState extends State<EliminarPublicidadScreen> {
         headers: {'Authorization': 'Bearer $token'},
       ).timeout(const Duration(seconds: 10));
 
+      if (!mismaCuenta()) return;
       if (respuesta.statusCode != 200) {
         throw StateError('Error HTTP ${respuesta.statusCode}');
       }
@@ -121,31 +159,60 @@ class _EliminarPublicidadScreenState extends State<EliminarPublicidadScreen> {
         throw const FormatException('Estado Premium inválido');
       }
 
-      if (!mounted || FirebaseAuth.instance.currentUser?.uid != user.uid) {
-        return;
+      DateTime? vencimiento;
+      final ahora = DateTime.now();
+      final planes = data['suscripciones'];
+
+      if (premium && planes is List) {
+        for (final plan in planes) {
+          if (plan is! Map) continue;
+          final fecha = DateTime.tryParse(
+            plan['fecha_expiracion']?.toString() ?? '',
+          );
+          if (fecha != null &&
+              fecha.isAfter(ahora) &&
+              (vencimiento == null || fecha.isAfter(vencimiento))) {
+            vencimiento = fecha;
+          }
+        }
       }
 
       setState(() {
         _esPremium = premium;
         _consultandoPremium = false;
       });
+      _programarVencimientoPremium(vencimiento, user.uid);
 
-      if (!premium) {
+      if (prefs != null) {
+        try {
+          if (vencimiento == null) {
+            await prefs.remove(clave);
+          } else {
+            await prefs.setString(clave, vencimiento.toUtc().toIso8601String());
+          }
+        } catch (error) {
+          debugPrint('[PREMIUM] Error guardando caché: $error');
+        }
+      }
+
+      if (mismaCuenta() && !premium && _purchaseSubscription == null) {
         unawaited(_convertirPrecios());
         unawaited(_inicializarCompras());
       }
     } catch (error) {
-      debugPrint('Error consultando Premium: $error');
-      if (!mounted) return;
+      debugPrint('[PREMIUM] Error consultando estado: $error');
+      if (!mismaCuenta()) return;
+
       setState(() {
         _consultandoPremium = false;
-        _errorPremium = true;
+        _errorPremium = !_esPremium;
       });
     }
   }
 
   @override
   void dispose() {
+    _timerVencimientoPremium?.cancel();
     _purchaseSubscription?.cancel();
     super.dispose();
   }
@@ -283,7 +350,7 @@ class _EliminarPublicidadScreenState extends State<EliminarPublicidadScreen> {
                 AppLocalizations.of(context)!.beneficioSinInterrupciones),
             const SizedBox(height: 32),
 
-            if (_consultandoPremium) ...[
+            if (_consultandoPremium && !_esPremium) ...[
               const Center(child: CircularProgressIndicator()),
             ] else if (_errorPremium) ...[
               Center(

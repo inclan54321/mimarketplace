@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:http/http.dart' as http;
 import 'dart:convert';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../l10n/generated/app_localizations.dart';
 
 class VerificadosScreen extends StatefulWidget {
@@ -17,11 +18,29 @@ class _VerificadosScreenState extends State<VerificadosScreen> {
   bool _enviando = false;
   bool _enviado = false;
   late Future<bool> _estadoVerificacion;
+  bool _verificadoEnCache = false;
+
+  Future<void> _leerVerificadoEnCache() async {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null || uid == 'EZMe6wgaX2W0D7sGUxHowHz5wDA2') return;
+
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (!mounted || FirebaseAuth.instance.currentUser?.uid != uid) return;
+
+      if (prefs.getBool('verificado_$uid') == true) {
+        setState(() => _verificadoEnCache = true);
+      }
+    } catch (error) {
+      debugPrint('[VERIFICADOS] Error leyendo caché: $error');
+    }
+  }
 
   @override
   void initState() {
     super.initState();
     _estadoVerificacion = _consultarVerificacion();
+    _leerVerificadoEnCache();
   }
 
   static const _uidRevisor = 'EZMe6wgaX2W0D7sGUxHowHz5wDA2';
@@ -213,7 +232,10 @@ class _VerificadosScreenState extends State<VerificadosScreen> {
       body: FutureBuilder<bool>(
         future: _estadoVerificacion,
         builder: (context, snapshot) {
-          if (snapshot.connectionState != ConnectionState.done) {
+          final esperandoServidor =
+              snapshot.connectionState != ConnectionState.done;
+
+          if (esperandoServidor && !_verificadoEnCache) {
             return const Center(child: CircularProgressIndicator());
           }
 
@@ -232,7 +254,8 @@ class _VerificadosScreenState extends State<VerificadosScreen> {
             );
           }
 
-          if (snapshot.data == true) {
+          if (snapshot.data == true ||
+              (esperandoServidor && _verificadoEnCache)) {
             return const Center(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
