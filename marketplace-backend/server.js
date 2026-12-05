@@ -3737,6 +3737,14 @@ const pool = new Pool({
     }
 });
 
+const reaperturaChatsLista = pool.query(`
+    ALTER TABLE conversaciones_ocultas
+    ADD COLUMN IF NOT EXISTS reabierta_en TIMESTAMPTZ
+`).then(() => true).catch((error) => {
+    console.error('[CHATS] No se pudo preparar reapertura:', error.message);
+    return false;
+});
+
 // 🔐 PostgreSQL utiliza TLS con verificación estricta del certificado CA.
 
 // ============================================================
@@ -10118,9 +10126,9 @@ app.get('/api/conversaciones/:usuario_id', verificarTokenFirebase, async (req, r
                        AND m.texto = '||CERRAR_TRATO||' || m.usuario_id
                  )
              ) AS cierre_pendiente_otro,
-             (SELECT texto FROM mensajes_app WHERE conversacion_id = c.id ORDER BY fecha DESC LIMIT 1) AS ultimo_mensaje,
-             (SELECT fecha FROM mensajes_app WHERE conversacion_id = c.id ORDER BY fecha DESC LIMIT 1) AS ultima_fecha,
-             (SELECT usuario_id FROM mensajes_app WHERE conversacion_id = c.id ORDER BY fecha DESC LIMIT 1) AS ultimo_mensaje_usuario_id,
+             ultimo.texto AS ultimo_mensaje,
+             ultimo.fecha AS ultima_fecha,
+             ultimo.usuario_id AS ultimo_mensaje_usuario_id,
              CASE 
                WHEN c.usuario1_id = $1 THEN c.ultimo_leido_usuario1
                ELSE c.ultimo_leido_usuario2
@@ -10134,11 +10142,30 @@ app.get('/api/conversaciones/:usuario_id', verificarTokenFirebase, async (req, r
              LEFT JOIN usuarios u2 ON c.usuario2_id = u2.uid
              LEFT JOIN productos_app p ON c.producto_id = p.id
 
+             LEFT JOIN conversaciones_ocultas ocultacion
+               ON ocultacion.conversacion_id = c.id
+              AND ocultacion.usuario_id = $1
+             LEFT JOIN LATERAL (
+                 SELECT m.texto, m.fecha, m.usuario_id
+                 FROM mensajes_app m
+                 WHERE m.conversacion_id = c.id
+                   AND (
+                       ocultacion.fecha_ocultado IS NULL
+                       OR m.fecha > ocultacion.fecha_ocultado
+                   )
+                 ORDER BY m.fecha DESC, m.id DESC
+                 LIMIT 1
+             ) ultimo ON TRUE
              WHERE (c.usuario1_id = $1 OR c.usuario2_id = $1)
                AND NOT EXISTS (
                  SELECT 1 FROM conversaciones_ocultas co
                  WHERE co.conversacion_id = c.id 
                    AND co.usuario_id = $1
+                   AND COALESCE(
+                       (to_jsonb(co)->>'reabierta_en')::timestamptz
+                           <= co.fecha_ocultado,
+                       TRUE
+                   )
 
                    AND COALESCE(
                      (SELECT MAX(fecha) FROM mensajes_app 
@@ -10219,6 +10246,24 @@ app.post('/api/conversaciones', verificarTokenFirebase, bloquearSiSuspendido, as
             // El chat reaparece en la lista cuando llega un mensaje nuevo.
 
 
+
+            if (!esParejaDemoGoogle(usuario1_id, usuario2_id) && await reaperturaChatsLista) {
+                try {
+                    await pool.query(
+                        `UPDATE conversaciones_ocultas
+                         SET reabierta_en = NOW()
+                         WHERE conversacion_id = $1
+                           AND usuario_id = $2
+                           AND (
+                               reabierta_en IS NULL
+                               OR reabierta_en <= fecha_ocultado
+                           )`,
+                        [existente.rows[0].id, req.usuarioAutenticado]
+                    );
+                } catch (error) {
+                    console.error('[CHATS] No se pudo reabrir:', error.message);
+                }
+            }
 
             return res.status(201).json(existente.rows[0]);
         }
@@ -11262,7 +11307,12 @@ app.post('/api/conversaciones/:id/ocultar', verificarTokenFirebase, async (req, 
             const ocultas = await pool.query(
                 `SELECT COUNT(*) as total FROM conversaciones_ocultas 
                  WHERE conversacion_id = $1 
-                   AND usuario_id IN ($2, $3)`,
+                   AND usuario_id IN ($2, $3)
+                   AND COALESCE(
+                       (to_jsonb(conversaciones_ocultas)->>'reabierta_en')::timestamptz
+                           <= fecha_ocultado,
+                       TRUE
+                   )`,
                 [id, conv.usuario1_id, conv.usuario2_id]
             );
 
