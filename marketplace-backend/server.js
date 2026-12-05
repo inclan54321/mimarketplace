@@ -20777,42 +20777,69 @@ app.post('/api/encuentro/:id/confirmar-identidad', verificarTokenFirebase, async
             [id, req.usuarioAutenticado, otroId]
         );
 
-        // ¿Ambos confirmaron?
-        const pendientes = await pool.query(
-            `SELECT COUNT(*) as total FROM verificaciones_cruzadas
-             WHERE encuentro_id = $1 AND confirmado = FALSE AND rechazado = FALSE`,
-            [id]
+        const confirmaciones = await pool.query(
+            `SELECT COUNT(DISTINCT usuario_verifica_id) = 2 AS ambos
+             FROM verificaciones_cruzadas
+             WHERE encuentro_id = $1
+               AND confirmado IS TRUE
+               AND rechazado IS NOT TRUE
+               AND (
+                   (usuario_verifica_id = $2 AND usuario_verificado_id = $3)
+                   OR (usuario_verifica_id = $3 AND usuario_verificado_id = $2)
+               )`,
+            [id, e.usuario1_id, e.usuario2_id]
         );
-        const ambos = parseInt(pendientes.rows[0]?.total || 0) === 0;
+        const ambos = confirmaciones.rows[0].ambos;
 
         if (ambos) {
-            // Desbloquear chat
-            await pool.query(
-                `UPDATE conversaciones_app SET chat_bloqueado = FALSE
-                 WHERE id = (SELECT conversacion_id FROM encuentros_agendados WHERE id = $1)`,
-                [id]
+            const desbloqueo = await pool.query(
+                `WITH liberada AS (
+                     UPDATE conversaciones_app c
+                     SET chat_bloqueado = FALSE
+                     FROM encuentros_agendados enc
+                     WHERE enc.id = $1
+                       AND c.id = enc.conversacion_id
+                       AND enc.estado IN ('agendado', 'tarde', 'completado')
+                       AND c.chat_bloqueado IS TRUE
+                       AND c.cerrado_por_escudo IS NOT TRUE
+                       AND c.cerrado_por_no_presentado IS NOT TRUE
+                       AND c.cancelada_por_rechazo_grabacion IS NOT TRUE
+                       AND NOT EXISTS (
+                           SELECT 1 FROM encuentros_agendados posterior
+                           WHERE posterior.conversacion_id = c.id
+                             AND posterior.id > enc.id
+                       )
+                     RETURNING c.id AS conversacion_id, enc.id AS encuentro_id,
+                               enc.usuario1_id, enc.usuario2_id
+                 ),
+                 escudos AS (
+                     UPDATE escudos_conversacion s
+                     SET activo = FALSE
+                     FROM liberada l
+                     WHERE s.conversacion_id = l.conversacion_id
+                 ),
+                 avisos AS (
+                     INSERT INTO alertas
+                         (usuario_id, producto_id, encuentro_id, mensaje, tipo, fecha)
+                     SELECT participantes.uid, 0, l.encuentro_id, $2::text,
+                            'chat_desbloqueado', NOW()
+                     FROM liberada l
+                     CROSS JOIN LATERAL (
+                         VALUES (l.usuario1_id), (l.usuario2_id)
+                     ) AS participantes(uid)
+                 )
+                 SELECT conversacion_id FROM liberada`,
+                [id, '✅ Ambos confirmaron. Chat desbloqueado. Nos vemos en el encuentro.']
             );
 
-            // 🔥 NUEVO: apagar el escudo al desbloquear
-            await pool.query(
-                `UPDATE escudos_conversacion SET activo = FALSE
-                 WHERE conversacion_id = (SELECT conversacion_id FROM encuentros_agendados WHERE id = $1)`,
-                [id]
-            );
-
-            // Alerta para ambos
-            await pool.query(
-                `INSERT INTO alertas (usuario_id, producto_id, encuentro_id, mensaje, tipo, fecha)
-                 VALUES ($1, 0, $3, $4, 'chat_desbloqueado', NOW()),
-                        ($2, 0, $3, $4, 'chat_desbloqueado', NOW())`,
-                [
-                    e.usuario1_id,
-                    e.usuario2_id,
-                    id,
-                    '✅ Ambos confirmaron. Chat desbloqueado. Nos vemos en el encuentro.'
-                ]
-            );
+            if (desbloqueo.rowCount > 0) {
+                global.broadcast(desbloqueo.rows[0].conversacion_id, {
+                    tipo: 'estado_cambio',
+                    estado: 'chat_desbloqueado'
+                });
+            }
         }
+
 
         if (ambos && esParejaDemoGoogle(e.usuario1_id, e.usuario2_id)) {
             try {

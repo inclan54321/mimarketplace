@@ -965,6 +965,19 @@ class _ChatScreenState extends State<ChatScreen>
           debugPrint('>>> ⚡ CERRAR TRATO RECIBIDO EN VIVO');
         }
 
+        if (data['estado'] == 'chat_desbloqueado') {
+          setState(() {
+            _chatBloqueado = false;
+            _chatDesbloqueadoPorVerificacion = true;
+            _iaActiva = false;
+            _esperaCerrarTratoCache = false;
+            _esperandoConfirmacionCerrarTrato = false;
+            _esperandoRespuestaOtro = false;
+            _mostrarBotonesCerrarTrato = false;
+            _inputLibreCache = true;
+          });
+        }
+
         // 🔥 CUANDO AMBOS VERIFICAN Y EL CHAT SE LIBERA → modal de grabación
         if (data['estado'] == 'chat_desbloqueado' ||
             data['estado'] == 'escudo_verificado' ||
