@@ -9,6 +9,8 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:http/http.dart' as http;
 import 'dart:convert';
+import 'dart:async';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'screens/splash_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/profile_screen.dart';
@@ -398,7 +400,9 @@ class MainScreen extends StatefulWidget {
   State<MainScreen> createState() => _MainScreenState();
 }
 
-class _MainScreenState extends State<MainScreen> {
+class _MainScreenState extends State<MainScreen>
+    with WidgetsBindingObserver {
+  bool _sincronizandoCacheChats = false;
   late int _selectedIndex;
   final Set<int> _pestanasVisitadas = {};
   bool _hayAlertasNuevas = false; // 🔥 NUEVO
@@ -412,11 +416,137 @@ class _MainScreenState extends State<MainScreen> {
     _verificarAlertasNuevas();
     _verificarMensajesNuevos();
     _escucharNotificaciones();
+    WidgetsBinding.instance.addObserver(this);
+    unawaited(_sincronizarCacheChatsPendientes());
 
     // 🔥 GUARDAR FCM TOKEN CADA VEZ QUE SE ABRE LA APP
     final user = FirebaseAuth.instance.currentUser;
     if (user != null) {
       NotificationService.guardarToken(user.uid);
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_sincronizarCacheChatsPendientes());
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  Future<void> _sincronizarCacheChatsPendientes() async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (_sincronizandoCacheChats || user == null) return;
+
+    // El chat de revisión usa su propia caché.
+    if (user.uid == 'EZMe6wgaX2W0D7sGUxHowHz5wDA2') return;
+
+    _sincronizandoCacheChats = true;
+
+    bool sigueLaMismaCuenta() =>
+        mounted && FirebaseAuth.instance.currentUser?.uid == user.uid;
+
+    try {
+      final token = await user.getIdToken();
+      if (token == null || !sigueLaMismaCuenta()) return;
+
+      final headers = {'Authorization': 'Bearer $token'};
+      const servidor = 'mimarketplace-production.up.railway.app';
+
+      final bandeja = await http.get(
+        Uri.https(servidor, '/api/conversaciones/${user.uid}'),
+        headers: headers,
+      ).timeout(const Duration(seconds: 10));
+
+      if (bandeja.statusCode != 200 || !sigueLaMismaCuenta()) return;
+
+      final chats = jsonDecode(bandeja.body) as List<dynamic>;
+      final prefs = await SharedPreferences.getInstance();
+
+      for (final chat in chats) {
+        if (!sigueLaMismaCuenta()) return;
+        if (chat['chat_bloqueado'] != false) continue;
+
+        final remitente = chat['ultimo_mensaje_usuario_id'];
+        if (remitente == null ||
+            remitente == user.uid ||
+            remitente == 'SYSTEM') {
+          continue;
+        }
+
+        final ultimaFecha = chat['ultima_fecha']?.toString() ?? '';
+        final fechaMensaje = DateTime.tryParse(ultimaFecha);
+        final fechaLeido =
+            DateTime.tryParse(chat['mi_ultimo_leido']?.toString() ?? '');
+
+        if (fechaMensaje == null ||
+            (fechaLeido != null && !fechaMensaje.isAfter(fechaLeido))) {
+          continue;
+        }
+
+        final chatId = chat['id']?.toString() ?? '';
+        if (chatId.isEmpty) continue;
+
+        final clave = 'chat_cache_${user.uid}_$chatId';
+        final claveFecha = '${clave}_fecha_sincronizada';
+        final cacheAnterior = prefs.getString(clave);
+
+        if (cacheAnterior != null &&
+            prefs.getString(claveFecha) == ultimaFecha) {
+          continue;
+        }
+
+        try {
+          final respuesta = await http.get(
+            Uri.https(servidor, '/api/mensajes/$chatId'),
+            headers: headers,
+          ).timeout(const Duration(seconds: 10));
+
+          if (!sigueLaMismaCuenta()) return;
+          if (respuesta.statusCode != 200) continue;
+
+          final mensajes = jsonDecode(respuesta.body) as List<dynamic>;
+          if (mensajes.isEmpty) continue;
+
+          final historial = mensajes.map((mensaje) {
+            final fecha = DateTime.tryParse(
+              mensaje['fecha']?.toString() ?? '',
+            )?.toLocal();
+            final hora = fecha == null
+                ? ''
+                : '${fecha.hour.toString().padLeft(2, '0')}:'
+                  '${fecha.minute.toString().padLeft(2, '0')}';
+
+            return {
+              'id': mensaje['id']?.toString() ?? '',
+              'texto': mensaje['texto']?.toString() ?? '',
+              'usuario_id': mensaje['usuario_id']?.toString() ?? '',
+              'hora': hora,
+              'foto_perfil': '',
+              'imagen': mensaje['imagen']?.toString() ?? '',
+            };
+          }).toList();
+
+          // El chat abierto puede haber actualizado la caché mientras tanto.
+          if (prefs.getString(clave) != cacheAnterior) continue;
+
+          final guardado = await prefs.setString(clave, jsonEncode(historial));
+          if (guardado) {
+            await prefs.setString(claveFecha, ultimaFecha);
+          }
+        } catch (error) {
+          debugPrint('[CACHE CHATS] Error sincronizando $chatId: $error');
+        }
+      }
+    } catch (error) {
+      debugPrint('[CACHE CHATS] Error consultando bandeja: $error');
+    } finally {
+      _sincronizandoCacheChats = false;
     }
   }
 

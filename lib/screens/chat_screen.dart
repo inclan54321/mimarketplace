@@ -8356,9 +8356,7 @@ else
     child: _envolverEscudo(EscudoSeguridadWidget(
                     estado: _conversationStatus,
                     isActive: _iaActiva,
-                    infoCompacta: _esChatInversoDemo(
-                      FirebaseAuth.instance.currentUser?.uid,
-                    ),
+                    infoCompacta: true,
                     videoVistoInicial: _iaActiva,
                     emojiDesdeEstado: _conversationStatus,
                     hayPropuestaAceptada:

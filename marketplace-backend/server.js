@@ -21460,8 +21460,22 @@ app.post('/api/suscripciones/verificar', verificarTokenFirebase, async (req, res
 
         // 🔥 Calcular fecha de expiración según el plan
         const dias = producto_id === 'plan_mensual_sin_anuncios' ? 30 : 7;
-        const fechaExpiracion = new Date();
-        fechaExpiracion.setDate(fechaExpiracion.getDate() + dias);
+        const compraMs = Number(verificacion.purchaseTimeMillis);
+
+        if (!Number.isSafeInteger(compraMs) || compraMs <= 0 || compraMs > Date.now()) {
+            return res.status(502).json({
+                error: 'Google Play no devolvió una fecha de compra válida'
+            });
+        }
+
+        const fechaExpiracion = new Date(compraMs + dias * 24 * 60 * 60 * 1000);
+
+        if (fechaExpiracion.getTime() <= Date.now()) {
+            return res.status(409).json({
+                error: 'El período de esta compra ya venció',
+                codigo: 'PLAN_VENCIDO'
+            });
+        }
 
         // 🔥 Guardar/actualizar
         const result = await pool.query(

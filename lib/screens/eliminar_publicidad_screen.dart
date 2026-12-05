@@ -32,6 +32,8 @@ class _EliminarPublicidadScreenState extends State<EliminarPublicidadScreen> {
   List<ProductDetails> _productosDisponibles = [];
   bool _cargandoProductos = true;
   bool _esPremium = false;
+  bool _consultandoPremium = false;
+  bool _errorPremium = false;
   bool _procesandoCompra = false;
   final Set<String> _comprasProcesadas = {};
 
@@ -40,8 +42,8 @@ class _EliminarPublicidadScreenState extends State<EliminarPublicidadScreen> {
     super.initState();
     _esPremium = FirebaseAuth.instance.currentUser?.uid ==
         'EZMe6wgaX2W0D7sGUxHowHz5wDA2';
-    _convertirPrecios();
-    _inicializarCompras();
+    if (_esPremium) return;
+    unawaited(_consultarEstadoPremium());
   }
 
   Future<void> _inicializarCompras() async {
@@ -65,8 +67,7 @@ class _EliminarPublicidadScreenState extends State<EliminarPublicidadScreen> {
       debugPrint('>>> ⚠️ Error en restorePurchases: $e');
     }
 
-    // 🔥 Consultar si ya es premium en el backend
-    await _consultarEstadoPremium();
+
 
     const Set<String> ids = {
       'plan_mensual_sin_anuncios',
@@ -88,25 +89,58 @@ class _EliminarPublicidadScreenState extends State<EliminarPublicidadScreen> {
   }
 
   Future<void> _consultarEstadoPremium() async {
+    if (_consultandoPremium) return;
+
+    setState(() {
+      _consultandoPremium = true;
+      _errorPremium = false;
+    });
+
     try {
       final user = FirebaseAuth.instance.currentUser;
-      if (user == null) return;
-      final idToken = await user.getIdToken();
-      final r = await http.get(
-        Uri.parse('https://mimarketplace-production.up.railway.app/api/suscripciones/estado/${user.uid}'),
-        headers: {
-          if (idToken != null) 'Authorization': 'Bearer $idToken',
-        },
-      );
-      if (r.statusCode == 200) {
-        final data = jsonDecode(r.body);
-        if (mounted) {
-          setState(() => _esPremium = data['premium'] == true);
-        }
-        debugPrint('>>> 👑 Premium: $_esPremium');
+      final token = await user?.getIdToken();
+      if (user == null || token == null) {
+        throw StateError('No hay una sesión activa');
       }
-    } catch (e) {
-      debugPrint('>>> ⚠️ Error consultando premium: $e');
+
+      final respuesta = await http.get(
+        Uri.https(
+          'mimarketplace-production.up.railway.app',
+          '/api/suscripciones/estado/${user.uid}',
+        ),
+        headers: {'Authorization': 'Bearer $token'},
+      ).timeout(const Duration(seconds: 10));
+
+      if (respuesta.statusCode != 200) {
+        throw StateError('Error HTTP ${respuesta.statusCode}');
+      }
+
+      final data = jsonDecode(respuesta.body);
+      final premium = data['premium'];
+      if (premium is! bool) {
+        throw const FormatException('Estado Premium inválido');
+      }
+
+      if (!mounted || FirebaseAuth.instance.currentUser?.uid != user.uid) {
+        return;
+      }
+
+      setState(() {
+        _esPremium = premium;
+        _consultandoPremium = false;
+      });
+
+      if (!premium) {
+        unawaited(_convertirPrecios());
+        unawaited(_inicializarCompras());
+      }
+    } catch (error) {
+      debugPrint('Error consultando Premium: $error');
+      if (!mounted) return;
+      setState(() {
+        _consultandoPremium = false;
+        _errorPremium = true;
+      });
     }
   }
 
@@ -249,7 +283,16 @@ class _EliminarPublicidadScreenState extends State<EliminarPublicidadScreen> {
                 AppLocalizations.of(context)!.beneficioSinInterrupciones),
             const SizedBox(height: 32),
 
-            if (_esPremium) ...[
+            if (_consultandoPremium) ...[
+              const Center(child: CircularProgressIndicator()),
+            ] else if (_errorPremium) ...[
+              Center(
+                child: TextButton(
+                  onPressed: _consultarEstadoPremium,
+                  child: const Text('Reintentar consulta del plan'),
+                ),
+              ),
+            ] else if (_esPremium) ...[
               Container(
                 width: double.infinity,
                 padding: const EdgeInsets.all(20),
