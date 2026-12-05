@@ -16958,22 +16958,21 @@ app.put('/api/encuentro/propuesta/:id/aceptar', verificarTokenFirebase, async (r
             });
         }
 
-        // 2. Aceptar únicamente propuestas con tiempo suficiente.
+        // 2. Aceptar si la propuesta sigue pendiente y la hora aún no pasó.
         const result = await pool.query(
             `UPDATE propuestas_encuentro
              SET estado = 'aceptada', fecha_actualizacion = NOW()
              WHERE id = $1
                AND estado = 'pendiente'
-               AND fecha_encuentro >=
+               AND fecha_encuentro >
                    (clock_timestamp() AT TIME ZONE 'America/Costa_Rica')
-                   + INTERVAL '15 minutes'
              RETURNING *`,
             [id]
         );
 
         if (result.rows.length === 0) {
             return res.status(409).json({
-                error: 'La propuesta ya no tiene 15 minutos de anticipación. Debés elegir otro horario.',
+                error: 'La hora de la propuesta ya pasó o la propuesta dejó de estar pendiente.',
                 codigo: 'PROPUESTA_VENCIDA'
             });
         }

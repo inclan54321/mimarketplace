@@ -2144,14 +2144,22 @@ void dispose() {
 
     if (!mounted) return;
 
+    final esDemo = _esChatInversoDemo(user.uid);
+    final mensajes = esDemo ? _mensajes.reversed : _mensajes;
+
     bool hayPendiente = false;
-    for (final m in _mensajes) {
+    for (final m in mensajes) {
       final texto = m['texto'] ?? '';
       if (!_esPropuestaEncuentro(texto)) continue;
       final prop = _cachePropuestas[_extraerPropuestaId(texto)];
       final estado = prop?['estado'] ?? 'pendiente';
+
       if (estado == 'pendiente') {
         hayPendiente = true;
+        break;
+      }
+
+      if (esDemo && (estado == 'aceptada' || estado == 'confirmada')) {
         break;
       }
     }
@@ -6866,7 +6874,17 @@ final estaOcupada = horariosOcupados.contains(keyHora);
       ).timeout(const Duration(seconds: 15));
 
       if (response.statusCode != 200) {
-        throw Exception('Error ${response.statusCode}');
+        var mensaje = 'Error ${response.statusCode}';
+        try {
+          final datos = jsonDecode(response.body);
+          if (datos is Map && datos['error'] is String) {
+            mensaje = datos['error'] as String;
+          }
+        } on FormatException {
+          // Usar el código HTTP si el servidor no devuelve JSON.
+        }
+        debugPrint('>>> [RESPONDER PROPUESTA] ${response.statusCode}: ${response.body}');
+        throw Exception(mensaje);
       }
       if (!mounted) return;
 
