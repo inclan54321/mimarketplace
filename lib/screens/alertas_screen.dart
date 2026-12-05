@@ -917,6 +917,19 @@ class _AlertasScreenState extends State<AlertasScreen> {
                                       crossAxisAlignment: CrossAxisAlignment.start,
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
+                                        if (alerta['referencia_encuentro']
+                                            case final String referencia)
+                                          Padding(
+                                            padding: const EdgeInsets.only(bottom: 5),
+                                            child: Text(
+                                              referencia,
+                                              style: const TextStyle(
+                                                fontSize: 12,
+                                                color: Colors.white70,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                          ),
                                         Text(
                                           _limpiarMensaje(mensaje),
                                           style: TextStyle(

@@ -11504,7 +11504,27 @@ app.get('/api/alertas/:usuario_id', verificarTokenFirebase, async (req, res) => 
         }
 
         const result = await pool.query(
-            'SELECT * FROM alertas WHERE usuario_id = $1 ORDER BY fecha DESC',
+            `SELECT a.*,
+                    CASE WHEN e.id IS NOT NULL THEN
+                        CONCAT_WS(' · ',
+                            NULLIF(BTRIM(c.producto_nombre), ''),
+                            CASE WHEN NULLIF(BTRIM(otro.nombre), '') IS NOT NULL
+                                 THEN 'Con ' || BTRIM(otro.nombre) END,
+                            TO_CHAR(e.fecha_encuentro, 'DD/MM/YYYY HH24:MI'),
+                            NULLIF(BTRIM(e.lugar_nombre), '')
+                        )
+                    END AS referencia_encuentro
+             FROM alertas a
+             LEFT JOIN encuentros_agendados e
+               ON e.id = a.encuentro_id
+              AND a.usuario_id IN (e.usuario1_id, e.usuario2_id)
+             LEFT JOIN conversaciones_app c ON c.id = e.conversacion_id
+             LEFT JOIN usuarios otro ON otro.uid = CASE
+                 WHEN a.usuario_id = e.usuario1_id THEN e.usuario2_id
+                 ELSE e.usuario1_id
+             END
+             WHERE a.usuario_id = $1
+             ORDER BY a.fecha DESC`,
             [usuario_id]
         );
         console.log(`>>> 🚨 ALERTAS DEVUELTAS: ${result.rows.length} → IDs: [${result.rows.map(r => r.id).join(', ')}]`);
