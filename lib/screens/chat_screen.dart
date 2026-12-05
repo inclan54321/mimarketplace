@@ -77,6 +77,19 @@ class ChatScreen extends StatefulWidget {
   this.cierrePendienteInicial = false,
   });
 
+  static Future<void> descartarCacheDemo(
+    String uid,
+    String conversacionId,
+  ) async {
+    _ChatScreenState._mensajesDemoEnMemoria.remove(conversacionId);
+    _ChatScreenState._propuestasDemoEnMemoria.remove(conversacionId);
+
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove('estado_bloqueo_${uid}_$conversacionId');
+    await prefs.remove('chat_cache_${uid}_$conversacionId');
+    await prefs.remove('propuestas_cache_${uid}_$conversacionId');
+  }
+
   @override
   State<ChatScreen> createState() => _ChatScreenState();
 }

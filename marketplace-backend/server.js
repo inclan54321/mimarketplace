@@ -15864,7 +15864,11 @@ app.post('/api/demo-google/preparar-escudo', verificarTokenFirebase, async (req,
         );
 
         await cliente.query('COMMIT');
-        return res.json({ ok: true, conversacion_id: conversacionId });
+        return res.json({
+            ok: true,
+            conversacion_id: conversacionId,
+            reiniciado: true,
+        });
     } catch (error) {
         if (cliente) await cliente.query('ROLLBACK').catch(() => {});
         console.error('[DEMO GOOGLE] Error preparando el escudo:', error);

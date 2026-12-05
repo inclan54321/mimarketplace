@@ -141,6 +141,14 @@ class _ChatListScreenState extends State<ChatListScreen>
       if (respuesta.statusCode != 200) {
         throw StateError('Preparación del escudo: HTTP ${respuesta.statusCode}');
       }
+
+      final datos = jsonDecode(respuesta.body);
+      final conversacionId = datos['conversacion_id']?.toString();
+      if (datos['reiniciado'] == true &&
+          conversacionId != null &&
+          conversacionId.isNotEmpty) {
+        await ChatScreen.descartarCacheDemo(uid, conversacionId);
+      }
     }();
 
     try {
