@@ -8661,6 +8661,29 @@ else
 
                                 if (!mounted) return;
 
+                                if (r.statusCode == 409) {
+                                  final rechazo = jsonDecode(r.body);
+                                  if (rechazo is Map &&
+                                      rechazo['codigo'] == 'ENCUENTRO_REQUERIDO') {
+                                    setState(() {
+                                      _mostrarBotonesCerrarTrato = false;
+                                      _cerrarTratoForzado = false;
+                                      _yoAbriCerrarTrato = false;
+                                    });
+
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          AppLocalizations.of(context)!
+                                              .chatProposePlaceBeforeClosingDeal,
+                                        ),
+                                        duration: const Duration(seconds: 4),
+                                      ),
+                                    );
+                                    return;
+                                  }
+                                }
+
                                 if (r.statusCode == 200) {
                                   final data = jsonDecode(r.body);
                                   final ambos = data['ambos_confirmaron'] == true;

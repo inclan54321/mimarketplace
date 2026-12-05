@@ -212,39 +212,7 @@ class _ImpulsarScreenState extends State<ImpulsarScreen> {
               ),
             ),
           ),
-          const SizedBox(height: 16),
 
-          // 🔥 AVISO DE "PRÓXIMAMENTE"
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: const Color(0xFFFFB300).withValues(alpha: 0.1),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                color: const Color(0xFFFFB300).withValues(alpha: 0.4),
-              ),
-            ),
-            child: Row(
-              children: [
-                const Icon(
-                  Icons.construction,
-                  color: Color(0xFFFFB300),
-                  size: 24,
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    AppLocalizations.of(context)!.proximamenteDisponiblePagos,
-                    style: TextStyle(
-                      color: const Color(0xFFFFB300).withValues(alpha: 0.9),
-                      fontSize: 13,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
         ],
       ),
     );

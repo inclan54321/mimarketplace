@@ -140,7 +140,7 @@ void dispose() {
   super.dispose();
 }
 
-// 🎨 Cargar estilo guardado
+// 🎨 Cargar estilo g  uardado
 Future<void> _cargarEstiloGuardado() async {
   final prefs = await SharedPreferences.getInstance();
   final estiloStr = prefs.getString('estilo_perfil') ?? 'atardecer';

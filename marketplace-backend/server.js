@@ -17955,7 +17955,7 @@ app.post('/api/conversaciones/:id/cerrar-trato', verificarTokenFirebase, async (
         }
 
         const participanteCerrar = await pool.query(
-            `SELECT id
+            `SELECT id, usuario1_id, usuario2_id
              FROM conversaciones_app
              WHERE id = $1
                AND (usuario1_id = $2 OR usuario2_id = $2)`,
@@ -17979,6 +17979,39 @@ app.post('/api/conversaciones/:id/cerrar-trato', verificarTokenFirebase, async (
                 error: 'No se puede cerrar trato: el encuentro fue cancelado por rechazo de grabación.',
                 codigo: 'ENCUENTRO_BLOQUEADO_POR_RECHAZO_GRABACION',
             });
+        }
+
+        const participantes = participanteCerrar.rows[0];
+        const esCierreDemoRevisor =
+            usuario_id === UID_GOOGLE_DEMO &&
+            esParejaDemoGoogle(
+                participantes.usuario1_id,
+                participantes.usuario2_id
+            );
+
+        if (esCierreDemoRevisor) {
+            const propuestaActual = await pool.query(
+                `SELECT 1
+                 FROM propuestas_encuentro p
+                 WHERE p.conversacion_id = $1
+                   AND p.estado IN ('aceptada', 'confirmada')
+                   AND EXISTS (
+                       SELECT 1
+                       FROM mensajes_app m
+                       WHERE m.conversacion_id = p.conversacion_id
+                         AND m.usuario_id = 'SYSTEM'
+                         AND m.texto = '||ENCUENTRO_PROPUESTA||' || p.id::text
+                   )
+                 LIMIT 1`,
+                [id]
+            );
+
+            if (propuestaActual.rows.length === 0) {
+                return res.status(409).json({
+                    codigo: 'ENCUENTRO_REQUERIDO',
+                    error: 'Primero deben acordar un encuentro para cerrar el trato.'
+                });
+            }
         }
 
         const renovacion =

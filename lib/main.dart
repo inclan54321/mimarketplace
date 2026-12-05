@@ -10,6 +10,7 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:http/http.dart' as http;
 import 'dart:convert';
 import 'dart:async';
+import 'package:audioplayers/audioplayers.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'screens/splash_screen.dart';
 import 'screens/home_screen.dart';
@@ -436,6 +437,9 @@ class _MainScreenState extends State<MainScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _suscripcionAvisosEnPantalla?.cancel();
+    _quitarRecuadroAviso();
+    unawaited(_sonidoAvisos.dispose());
     super.dispose();
   }
 
@@ -604,9 +608,121 @@ class _MainScreenState extends State<MainScreen>
     }
   }
 
+  StreamSubscription<RemoteMessage>? _suscripcionAvisosEnPantalla;
+  OverlayEntry? _recuadroAviso;
+  Timer? _timerRecuadroAviso;
+  final AudioPlayer _sonidoAvisos = AudioPlayer();
+
+  Future<void> _reproducirSonidoAviso() async {
+    try {
+      await _sonidoAvisos.play(AssetSource('sounds/click.wav'));
+    } catch (error) {
+      debugPrint('[AVISOS] No se pudo reproducir el sonido: $error');
+    }
+  }
+
+  void _quitarRecuadroAviso() {
+    _timerRecuadroAviso?.cancel();
+    _timerRecuadroAviso = null;
+    _recuadroAviso?.remove();
+    _recuadroAviso = null;
+  }
+
+  void _mostrarRecuadroAviso(RemoteMessage aviso) {
+    if (!mounted ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+      return;
+    }
+
+    final viendoPestanas = ModalRoute.of(context)?.isCurrent == true;
+    if (viendoPestanas && (_selectedIndex == 1 || _selectedIndex == 3)) {
+      return;
+    }
+
+    final tipo = aviso.data['tipo'];
+    final esMensaje = tipo == 'texto' || tipo == 'imagen' || tipo == 'audio';
+    final texto = (aviso.notification?.body ??
+            aviso.data['mensaje']?.toString() ??
+            aviso.data['texto']?.toString() ??
+            '')
+        .trim();
+    if (texto.isEmpty) return;
+
+    final overlay = NotificationService.navigatorKey.currentState?.overlay;
+    if (overlay == null) return;
+
+    _quitarRecuadroAviso();
+
+    final recuadro = OverlayEntry(
+      builder: (_) => Positioned(
+        top: 0,
+        left: 16,
+        right: 16,
+        child: SafeArea(
+          bottom: false,
+          child: Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Align(
+              alignment: Alignment.topCenter,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 480),
+                child: IgnorePointer(
+                  child: Material(
+                    color: Colors.white,
+                    elevation: 6,
+                    borderRadius: BorderRadius.circular(14),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 12,
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            esMensaje
+                                ? Icons.chat_bubble_outline
+                                : Icons.notifications,
+                            color: const Color(0xFF087FE8),
+                            size: 22,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              texto,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Color(0xFF161B22),
+                                fontSize: 14,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    overlay.insert(recuadro);
+    _recuadroAviso = recuadro;
+    unawaited(_reproducirSonidoAviso());
+    _timerRecuadroAviso = Timer(
+      const Duration(seconds: 5),
+      _quitarRecuadroAviso,
+    );
+  }
+
   // 🔥 Escuchar notificaciones en primer plano
   void _escucharNotificaciones() {
-    FirebaseMessaging.onMessage.listen((RemoteMessage message) async {
+    _suscripcionAvisosEnPantalla =
+        FirebaseMessaging.onMessage.listen((RemoteMessage message) async {
       print('>>> 📨 Notificación en primer plano: ${message.notification?.title}');
 
       // 🔥 Si es una llamada de verificación, mostrar CallKit
@@ -616,6 +732,8 @@ class _MainScreenState extends State<MainScreen>
       }
 
       if (mounted) {
+        _mostrarRecuadroAviso(message);
+
         // 🔥 Detectar si es un mensaje de chat
         final tipo = message.data['tipo']?.toString() ?? '';
         if (tipo == 'texto' || tipo == 'imagen' || message.data['conversacionId'] != null) {
@@ -636,6 +754,7 @@ class _MainScreenState extends State<MainScreen>
 
   void _onItemTapped(int index) {
     if (_selectedIndex == index) return;
+    if (index == 1 || index == 3) _quitarRecuadroAviso();
 
     setState(() {
       _pestanasVisitadas.add(index);
