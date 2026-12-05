@@ -16042,36 +16042,21 @@ cron.schedule('* * * * *', async () => {
                          SELECT 1
                          FROM mensajes_app m
                          WHERE m.conversacion_id = $1
-                           AND m.texto IN ($3, '||TRATO_CERRADO||')
+                           AND m.texto IN ($3, $4, '||TRATO_CERRADO||')
                      )
                      RETURNING id`,
-                    [chat.id, comprador, `||CERRAR_TRATO||${comprador}`]
+                    [chat.id, comprador, `||CERRAR_TRATO||${comprador}`, `||CERRAR_TRATO||${revisor}`]
                 );
 
-                const confirmacion = await cliente.query(
-                    `SELECT 1
-                     FROM mensajes_app
-                     WHERE conversacion_id = $1
-                       AND usuario_id = $2
-                       AND texto = $3
-                     LIMIT 1`,
-                    [chat.id, revisor, `||CERRAR_TRATO||${revisor}`]
-                );
-
-                if (cierre.rowCount > 0 || confirmacion.rowCount > 0) {
-                    evento = {
-                        id: chat.id,
-                        estado: 'cerrar_trato',
-                        usuario_id: comprador,
-                        finalizar: confirmacion.rowCount > 0,
-                    };
+                if (cierre.rowCount > 0) {
+                    evento = { id: chat.id, estado: 'cerrar_trato', usuario_id: comprador };
                 }
             }
         }
 
         let aviso = null;
 
-        if (evento && !evento.finalizar) {
+        if (evento) {
             const usuarios = await cliente.query(
                 `SELECT uid, nombre, fcm_token
                  FROM usuarios
@@ -16105,16 +16090,7 @@ cron.schedule('* * * * *', async () => {
 
         await cliente.query('COMMIT');
 
-        if (evento?.finalizar) {
-            cliente.release();
-            cliente = null;
 
-            const cierre = await finalizarTratoConEncuentroValido(evento.id);
-            if (cierre.agendado) {
-                await enviarMensajeEscudoDemo(evento.id, revisor);
-            }
-            return;
-        }
 
         if (evento) {
             global.broadcast(evento.id, {
