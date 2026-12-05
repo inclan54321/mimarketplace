@@ -8364,22 +8364,26 @@ else
                     hayPropuestaPendiente: _propuestaEncuentroPendiente,
                     tratoCerrado: _chatBloqueado && !_encuentroNoPresentado,
                     onCancelarTrato: _mostrarDialogoCancelarTrato,
-                    onCerrarTrato: (_requiereNuevaPropuesta ||
-                            _propuestaEncuentroPendiente ||
-                            _usuarioConfirmoCerrarTrato ||
-                            _esperandoConfirmacionCerrarTrato ||
-                            _esperaCerrarTratoCache)
-                        ? null
-                        : () {
+                    onCerrarTrato: () {
+                      if (_propuestaEncuentroPendiente) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text(
+                              'Esperá a que se resuelva la propuesta de encuentro.',
+                            ),
+                          ),
+                        );
+                        return;
+                      }
 
-                            setState(() {
-                              _mostrarBotonesCerrarTrato = true;
-                              _cerrarTratoForzado = true;
-                              _yoAbriCerrarTrato = true;
-                              _usuarioDecidioSeguirConversando = false;
-                              _mostrarBotonesConfirmar = false;
-                            });
-                          },
+                      setState(() {
+                        _mostrarBotonesCerrarTrato = true;
+                        _cerrarTratoForzado = true;
+                        _yoAbriCerrarTrato = true;
+                        _usuarioDecidioSeguirConversando = false;
+                        _mostrarBotonesConfirmar = false;
+                      });
+                    },
                     onProponerEncuentro: () {
                       _mostrarInterfazEncuentro();
                     },
@@ -8508,8 +8512,8 @@ else
                     : const SizedBox.shrink(key: ValueKey('vacio')),
           ),
           // 🔥 BOTONES DE CERRAR TRATO (ARRIBA DEL LISTVIEW)
-          // 🔥 Solo se muestra si NO confirmé. Si ya confirmé, se muestra el cartel azul abajo.
-          if (_mostrarBotonesCerrarTrato && !_usuarioConfirmoCerrarTrato)
+          if (_mostrarBotonesCerrarTrato &&
+              (!_usuarioConfirmoCerrarTrato || _yoAbriCerrarTrato))
             Container(
               margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
               decoration: BoxDecoration(

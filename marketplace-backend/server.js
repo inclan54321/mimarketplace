@@ -18013,16 +18013,26 @@ app.post('/api/conversaciones/:id/cerrar-trato', verificarTokenFirebase, async (
             const propuestaActual = await pool.query(
                 `SELECT 1
                  FROM propuestas_encuentro p
-                 WHERE p.conversacion_id = $1
-                   AND p.estado IN ('aceptada', 'confirmada')
-                   AND EXISTS (
-                       SELECT 1
-                       FROM mensajes_app m
-                       WHERE m.conversacion_id = p.conversacion_id
-                         AND m.usuario_id = 'SYSTEM'
-                         AND m.texto = '||ENCUENTRO_PROPUESTA||' || p.id::text
-                   )
-                 LIMIT 1`,
+                 WHERE p.id = (
+                     SELECT ultima.id
+                     FROM propuestas_encuentro ultima
+                     WHERE ultima.conversacion_id = $1
+                       AND ultima.estado IN ('aceptada', 'confirmada')
+                     ORDER BY ultima.id DESC
+                     LIMIT 1
+                 )
+                   AND (
+                       p.fecha_encuentro >=
+                           (clock_timestamp() AT TIME ZONE 'America/Costa_Rica')
+                           + INTERVAL '15 minutes'
+                       OR EXISTS (
+                           SELECT 1
+                           FROM mensajes_app m
+                           WHERE m.conversacion_id = p.conversacion_id
+                             AND m.usuario_id = 'SYSTEM'
+                             AND m.texto = '||ENCUENTRO_PROPUESTA||' || p.id::text
+                       )
+                   )`,
                 [id]
             );
 
