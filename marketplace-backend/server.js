@@ -16718,26 +16718,34 @@ app.post('/api/encuentro/proponer', verificarTokenFirebase, bloquearSiSuspendido
             usuario_propone_id === UID_REVISOR &&
             esParejaDemoGoogle(usuario_propone_id, usuario_recibe_id)
         ) {
-            await pool.query(
-                `UPDATE propuestas_encuentro 
+            const aceptada = await pool.query(
+                `UPDATE propuestas_encuentro
                  SET estado = 'aceptada', fecha_actualizacion = NOW()
-                 WHERE id = $1`,
+                 WHERE id = $1
+                 RETURNING *`,
                 [result.rows[0].id]
             );
+            result.rows[0] = aceptada.rows[0];
+
             await pool.query(
-                `INSERT INTO mensajes_app (conversacion_id, usuario_id, texto, imagen, fecha) 
+                `INSERT INTO mensajes_app (conversacion_id, usuario_id, texto, imagen, fecha)
                  VALUES ($1, 'SYSTEM', $2, '', NOW())`,
                 [conversacion_id, `||ENCUENTRO_ACEPTADO||${result.rows[0].id}`]
             );
             console.log(`>>> 🛡️ Revisor propuso → encuentro auto-aceptado ${result.rows[0].id}`);
-            await enviarMensajeEscudoDemo(conversacion_id, usuario_propone_id);
             await enviarMensajeEscudoDemo(conversacion_id, usuario_propone_id);
         }
 
         // 🔥 EMITIR POR WEBSOCKET
         global.broadcast(conversacion_id, {
             tipo: 'estado_cambio',
-            estado: 'propuesta_encuentro',
+            ...(result.rows[0].estado === 'aceptada'
+                ? {
+                    estado: 'propuesta_aceptada',
+                    propuesta_id: result.rows[0].id,
+                    anuladas: [],
+                }
+                : { estado: 'propuesta_encuentro' }),
         });
 
         const receptorPropuesta =
