@@ -5628,15 +5628,14 @@ ListTile(
                                       borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
                                     ),
                                     builder: (ctx) {
-                                      // 🔥 Generar las opciones: 7:00, 7:30, ..., 18:00
-                                      final opciones = <TimeOfDay>[];
-                                      for (int h = 7; h <= 18; h++) {
-                                        opciones.add(TimeOfDay(hour: h, minute: 0));
-                                        if (h < 18) {
-                                          opciones.add(TimeOfDay(hour: h, minute: 30));
-                                        }
-                                      }
-                                      // Índice inicial: 10:00 AM (posición 6 dentro de la lista)
+                                      final opciones = <TimeOfDay>[
+                                        for (int minutos = 7 * 60; minutos <= 18 * 60; minutos += 15)
+                                          TimeOfDay(
+                                            hour: minutos ~/ 60,
+                                            minute: minutos % 60,
+                                          ),
+                                      ];
+                                      // Hora inicial: 10:00 AM.
                                       int indiceInicial = opciones.indexWhere(
                                         (o) => o.hour == 10 && o.minute == 0,
                                       );

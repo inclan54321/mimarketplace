@@ -16695,10 +16695,20 @@ app.post('/api/encuentro/proponer', verificarTokenFirebase, bloquearSiSuspendido
             esParejaDemoGoogle(usuario_propone_id, usuario_recibe_id)
         ) {
             const aceptada = await pool.query(
-                `UPDATE propuestas_encuentro
-                 SET estado = 'aceptada', fecha_actualizacion = NOW()
-                 WHERE id = $1
-                 RETURNING *`,
+                `WITH nueva_propuesta AS (
+                     UPDATE propuestas_encuentro
+                     SET estado = 'aceptada', fecha_actualizacion = NOW()
+                     WHERE id = $1
+                     RETURNING *
+                 ),
+                 reinicio_cierre AS (
+                     DELETE FROM mensajes_app m
+                     USING nueva_propuesta p
+                     WHERE m.conversacion_id = p.conversacion_id
+                       AND m.usuario_id IN (p.usuario_propone_id, p.usuario_recibe_id)
+                       AND m.texto = '||CERRAR_TRATO||' || m.usuario_id
+                 )
+                 SELECT * FROM nueva_propuesta`,
                 [result.rows[0].id]
             );
             result.rows[0] = aceptada.rows[0];
