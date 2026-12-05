@@ -1901,11 +1901,51 @@ Future<void> _cargarProductosDestacados() async {
                                                 children: [
                                                   // Imagen
                                                   GestureDetector(
-                                                    onTap: () {
-                                                      // 🔥 ABRIR IMAGEN COMPLETA AL TOCAR LA IMAGEN
-                                                      String imagen = producto.imagenDestacada ??
+                                                    onTap: () async {
+                                                      var articulo = producto;
+                                                      var imagen = producto.imagenDestacada ??
                                                           producto.imagenUrl ??
                                                           '';
+                                                      final esArticuloRevisor = producto.id == 44;
+                                                      final productosVisor = esArticuloRevisor
+                                                          ? List<Producto>.of(_productosDestacados)
+                                                          : _productosDestacados;
+                                                      final indiceVisor = esArticuloRevisor
+                                                          ? productosVisor.indexWhere((p) => p.id == 44)
+                                                          : index;
+                                                      if (indiceVisor < 0) return;
+
+                                                      if (esArticuloRevisor) {
+                                                        try {
+                                                          final token = await FirebaseAuth
+                                                              .instance.currentUser
+                                                              ?.getIdToken();
+                                                          final respuesta = await http.get(
+                                                            Uri.https(
+                                                              'mimarketplace-production.up.railway.app',
+                                                              '/api/productos/${producto.id}',
+                                                            ),
+                                                            headers: {
+                                                              if (token != null)
+                                                                'Authorization': 'Bearer $token',
+                                                            },
+                                                          ).timeout(const Duration(seconds: 8));
+
+                                                          if (respuesta.statusCode == 200) {
+                                                            articulo = Producto.fromJson(
+                                                              jsonDecode(respuesta.body),
+                                                            );
+                                                            imagen = articulo.imagenDestacada?.trim() ?? '';
+                                                          }
+                                                        } catch (error) {
+                                                          debugPrint('Error al cargar la imagen del artículo: $error');
+                                                        }
+                                                      }
+
+                                                      if (!context.mounted) return;
+                                                      if (esArticuloRevisor) {
+                                                        productosVisor[indiceVisor] = articulo;
+                                                      }
                                                       if (imagen.isEmpty) {
                                                         ScaffoldMessenger.of(context)
                                                             .showSnackBar(
@@ -1923,9 +1963,9 @@ Future<void> _cargarProductosDestacados() async {
                                                             imagenUrl: imagen,
                                                             nombreProducto:
                                                                 producto.nombre,
-                                                            producto: producto, // 🔥 NUEVO: pasar el producto completo
-                                                            productos: _productosDestacados,
-                                                            indiceInicial: index,
+                                                            producto: articulo,
+                                                            productos: productosVisor,
+                                                            indiceInicial: indiceVisor,
                                                           ),
                                                         ),
                                                       );

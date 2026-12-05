@@ -52,6 +52,7 @@ Future<void> _mostrarLlamadaCallkit(Map<String, dynamic> data) async {
     appName: 'MiMarketplace',
     type: 0,
     duration: 30000,
+    callingNotification: const NotificationParams(showNotification: false),
     extra: {
       'encuentro_id': encuentroId,
       'caller_name': data['caller_name']?.toString() ?? '',
