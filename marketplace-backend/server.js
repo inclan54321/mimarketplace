@@ -15557,17 +15557,24 @@ async function enviarMensajeEscudoDemo(conversacionId, usuarioId, repetir = fals
         await cliente.query('BEGIN');
 
         const conversacion = await cliente.query(
-            `SELECT usuario1_id, usuario2_id
-             FROM conversaciones_app
-             WHERE id = $1
-               AND producto_id = $2
-               AND vendedor_id = $3
-             FOR UPDATE`,
-            [conversacionId, PRODUCTO_REVISION_GOOGLE, UID_GOOGLE_DEMO]
+            `SELECT c.usuario1_id, c.usuario2_id, c.producto_id, p.vendedor_id
+             FROM conversaciones_app c
+             JOIN productos_app p ON p.id = c.producto_id
+             WHERE c.id = $1
+             FOR UPDATE OF c`,
+            [conversacionId]
         );
 
         const chat = conversacion.rows[0];
-        if (!chat || !esParejaDemoGoogle(chat.usuario1_id, chat.usuario2_id)) {
+        const revisorEsVendedor =
+            chat?.vendedor_id === UID_GOOGLE_DEMO &&
+            Number(chat.producto_id) === PRODUCTO_REVISION_GOOGLE;
+        const revisorEsComprador =
+            chat?.vendedor_id === UID_CONTRAPARTE_GOOGLE_DEMO;
+
+        if (!chat ||
+            !esParejaDemoGoogle(chat.usuario1_id, chat.usuario2_id) ||
+            (!revisorEsVendedor && !revisorEsComprador)) {
             await cliente.query('ROLLBACK');
             return;
         }
@@ -15620,9 +15627,13 @@ async function enviarMensajeEscudoDemo(conversacionId, usuarioId, repetir = fals
             [
                 conversacionId,
                 UID_CONTRAPARTE_GOOGLE_DEMO,
-                MENSAJE_COMPRA_REVISION,
+                revisorEsComprador
+                    ? 'Hola, soy quien vende este artículo. Podés tocar «Proponer encuentro» para coordinar cuándo verlo.'
+                    : MENSAJE_COMPRA_REVISION,
                 UID_GOOGLE_DEMO,
-                MENSAJE_CERRAR_TRATO_REVISION,
+                revisorEsComprador
+                    ? 'Ya acordamos la hora y el lugar. Podés tocar «Cerrar trato» para confirmar el encuentro.'
+                    : MENSAJE_CERRAR_TRATO_REVISION,
                 MENSAJE_ENCUENTRO_AGENDADO_REVISION,
                 repetir
             ]
@@ -20956,9 +20967,12 @@ app.post('/api/encuentro/:id/confirmar-identidad', verificarTokenFirebase, async
                      SELECT enc.conversacion_id, $2::text, $3::text, '', NOW()
                      FROM encuentros_agendados enc
                      JOIN conversaciones_app c ON c.id = enc.conversacion_id
+                     JOIN productos_app p ON p.id = c.producto_id
                      WHERE enc.id = $1
-                       AND c.producto_id = $4
-                       AND c.vendedor_id = $5
+                       AND (
+                           (c.producto_id = $4 AND p.vendedor_id = $5)
+                           OR p.vendedor_id = $2::text
+                       )
                        AND NOT EXISTS (
                            SELECT 1
                            FROM mensajes_app m
