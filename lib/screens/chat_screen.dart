@@ -5663,7 +5663,7 @@ ListTile(
                                     ),
                                     builder: (ctx) {
                                       final opciones = <TimeOfDay>[
-                                        for (int minutos = 7 * 60; minutos <= 18 * 60; minutos += 15)
+                                        for (int minutos = 0; minutos < 24 * 60; minutos += 15)
                                           TimeOfDay(
                                             hour: minutos ~/ 60,
                                             minute: minutos % 60,

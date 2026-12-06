@@ -45,7 +45,8 @@ class _ChatListScreenState extends State<ChatListScreen>
     _avisosDeChat = FirebaseMessaging.onMessage.listen((mensaje) {
       final conversacionId = mensaje.data['conversacionId'];
       final tipo = mensaje.data['tipo'];
-      if (conversacionId == null || (tipo != 'texto' && tipo != 'imagen')) {
+      if (conversacionId == null ||
+          (tipo != 'texto' && tipo != 'imagen' && tipo != 'chat_desbloqueado')) {
         return;
       }
 
@@ -1839,7 +1840,7 @@ class _ChatListScreenState extends State<ChatListScreen>
       l10n.sab,
       'Dom',
     ];
-    final horas = List.generate(11, (i) => 7 + i);
+    final horas = List<int>.generate(24, (i) => i);
 
     // Calcular el lunes de la semana actual
     final ahora = DateTime.now();

@@ -20833,9 +20833,43 @@ app.post('/api/encuentro/:id/confirmar-identidad', verificarTokenFirebase, async
             );
 
             if (desbloqueo.rowCount > 0) {
-                global.broadcast(desbloqueo.rows[0].conversacion_id, {
+                const conversacionId = desbloqueo.rows[0].conversacion_id;
+
+                global.broadcast(conversacionId, {
                     tipo: 'estado_cambio',
                     estado: 'chat_desbloqueado'
+                });
+                console.log(`>>> 🔓 Chat desbloqueado: conversación ${conversacionId}, encuentro ${id}`);
+
+                void pool.query(
+                    `SELECT u.fcm_token, c.producto_nombre
+                     FROM conversaciones_app c
+                     JOIN usuarios u ON u.uid IN (c.usuario1_id, c.usuario2_id)
+                     WHERE c.id = $1 AND NULLIF(TRIM(u.fcm_token), '') IS NOT NULL`,
+                    [conversacionId]
+                ).then(async ({ rows }) => {
+                    const tokens = [...new Set(rows.map(row => row.fcm_token.trim()))];
+                    if (tokens.length === 0) return;
+
+                    const producto = rows[0].producto_nombre?.trim();
+                    const respuesta = await admin.messaging().sendEachForMulticast({
+                        tokens,
+                        notification: {
+                            title: 'Chat desbloqueado',
+                            body: producto
+                                ? `Ya podés escribir en el chat de ${producto}.`
+                                : 'Ya podés escribir en el chat del encuentro.'
+                        },
+                        data: {
+                            tipo: 'chat_desbloqueado',
+                            conversacionId: String(conversacionId),
+                            encuentro_id: String(id)
+                        }
+                    });
+
+                    console.log(`>>> 🔔 Avisos de desbloqueo: ${respuesta.successCount} aceptados, ${respuesta.failureCount} fallidos`);
+                }).catch(error => {
+                    console.error('>>> Error enviando aviso de desbloqueo:', error.message);
                 });
             }
         }
