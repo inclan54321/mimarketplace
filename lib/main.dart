@@ -642,7 +642,18 @@ class _MainScreenState extends State<MainScreen>
 
     final tipo = aviso.data['tipo'];
     final esMensaje = tipo == 'texto' || tipo == 'imagen' || tipo == 'audio';
-    final texto = (aviso.notification?.body ??
+    final l10n = AppLocalizations.of(context)!;
+    final nombreRevision = aviso.data['nombre_revision']?.toString();
+    final textoRevision = nombreRevision == null
+        ? null
+        : switch (aviso.data['aviso_revision']) {
+            'propuesta' => l10n.reviewPushMeetingProposal(nombreRevision),
+            'cerrar_trato' => l10n.reviewPushCloseDeal(nombreRevision),
+            _ => null,
+          };
+
+    final texto = (textoRevision ??
+            aviso.notification?.body ??
             aviso.data['mensaje']?.toString() ??
             aviso.data['texto']?.toString() ??
             '')

@@ -2077,6 +2077,91 @@ class AppLocalizationsKo extends AppLocalizations {
   String get chatCancelMeetingBoth => '이 작업은 양측의 만남을 취소합니다.';
 
   @override
+  String get reviewBuyerIntro =>
+      'Hola, quiero comprar este artículo. Podés tocar «Proponer encuentro» o, si preferís que yo lo proponga, esperá cinco minutos sin escribir.';
+
+  @override
+  String get reviewBuyerShieldIntro =>
+      'Hola, quiero comprar este artículo. Activé el Escudo de Seguridad.';
+
+  @override
+  String get reviewBuyerReady =>
+      'Ya quiero concretar la compra. ¿Podés tocar «Proponer encuentro» y, después, «Cerrar trato», por favor?';
+
+  @override
+  String get reviewBuyerAgree =>
+      'Ya acordamos la hora y el lugar. Podés tocar «Cerrar trato». Si preferís que yo lo solicite, esperá cinco minutos.';
+
+  @override
+  String get reviewSellerIntro =>
+      'Hola, soy quien vende este artículo. Podés tocar «Proponer encuentro» para coordinar cuándo verlo.';
+
+  @override
+  String get reviewSellerAgree =>
+      'Ya acordamos la hora y el lugar. Podés tocar «Cerrar trato» para confirmar el encuentro.';
+
+  @override
+  String get reviewMeetingScheduled =>
+      '¡Listo! El encuentro quedó agendado. Podés verlo en tu agenda.';
+
+  @override
+  String get reviewVerificationFinished =>
+      'Ya terminamos la verificación. Ahora podemos hablar por acá.';
+
+  @override
+  String reviewPushMeetingProposal(String name) {
+    return '$name te propuso un encuentro. Abrí el chat para revisar y aceptar la propuesta.';
+  }
+
+  @override
+  String reviewPushCloseDeal(String name) {
+    return '$name quiere cerrar el trato. Abrí el chat para confirmar o seguir conversando.';
+  }
+
+  @override
+  String get chatNewMeetingRequiredTitle => 'Es necesario un nuevo encuentro';
+
+  @override
+  String get chatNewMeetingRequiredBody =>
+      'La fecha del encuentro anteriormente aceptado ya pasó o faltan menos de 15 minutos.\n\nPara cerrar el trato deben acordar una nueva fecha y hora.';
+
+  @override
+  String get chatNewMeetingAfterBothConfirmedBody =>
+      'La fecha del encuentro anteriormente aceptado ya pasó o faltan menos de 15 minutos.\n\nAmbos confirmaron cerrar el trato. Ahora deben acordar una nueva fecha y hora para encontrarse.';
+
+  @override
+  String get chatNotNow => 'Ahora no';
+
+  @override
+  String get chatRenewalSyncFailed =>
+      'No se pudo sincronizar el aviso. Volvé a abrir el chat.';
+
+  @override
+  String get chatNoProposalsSent => 'No se pudo enviar ninguna propuesta';
+
+  @override
+  String chatProposalsSent(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '✅ $count propuestas enviadas',
+      one: '✅ 1 propuesta enviada',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get chatProposalUnavailable => 'Esta propuesta ya no está disponible';
+
+  @override
+  String get chatWaitForProposalResolution =>
+      'Esperá a que se resuelva la propuesta de encuentro.';
+
+  @override
+  String get chatOtherUserAlreadyProposed =>
+      'El otro usuario ya propuso un encuentro. Revisá su propuesta en el chat.';
+
+  @override
   String get chatMeetingNotCompletedExplanation =>
       '불편을 드려 죄송합니다. 모든 만남이 성사되는 것은 아니며, 가장 중요한 것은 서로의 안전을 지키는 것입니다.\n\n채팅이 종료되었습니다. 대화를 계속하려면 이 채팅을 삭제한 후 다시 열어 주세요.';
 }

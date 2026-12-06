@@ -162,6 +162,8 @@ class _ChatScreenState extends State<ChatScreen>
   bool _requiereNuevaPropuesta = false;
   bool _mostrarAvisoNuevaPropuesta = false;
   bool _avisoRenovacionEnCurso = false;
+  Completer<void>? _finAvisoRenovacion;
+  bool _cierreEsperandoRenovacion = false;
   final Set<String> _avisosRenovacionMostrados = {};
   bool _inputLibreCache = false;
   bool _bloqueoInicialCache = false;
@@ -5226,6 +5228,8 @@ ListTile(
       return;
     }
 
+    final finAviso = Completer<void>();
+    _finAvisoRenovacion = finAviso;
     _avisoRenovacionEnCurso = true;
     _avisosRenovacionMostrados.add(id);
 
@@ -5242,16 +5246,12 @@ ListTile(
             color: Color(0xFF0A5BE0),
             size: 48,
           ),
-          title: const Text(
-            'Es necesario un nuevo encuentro',
+          title: Text(
+            AppLocalizations.of(ctx)!.chatNewMeetingRequiredTitle,
             textAlign: TextAlign.center,
           ),
-          content: const Text(
-            'La fecha del encuentro anteriormente '
-            'aceptado ya pasó o faltan menos de '
-            '15 minutos.\n\n'
-            'Para cerrar el trato deben acordar '
-            'una nueva fecha y hora.',
+          content: Text(
+            AppLocalizations.of(ctx)!.chatNewMeetingRequiredBody,
             textAlign: TextAlign.center,
           ),
           actionsAlignment: MainAxisAlignment.center,
@@ -5311,17 +5311,16 @@ ListTile(
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'No se pudo sincronizar el aviso. '
-              'Volvé a abrir el chat.',
-            ),
+          SnackBar(
+            content: Text(AppLocalizations.of(context)!.chatRenewalSyncFailed),
           ),
         );
       }
     } finally {
       _avisosRenovacionMostrados.remove(id);
       _avisoRenovacionEnCurso = false;
+      _finAvisoRenovacion = null;
+      finAviso.complete();
     }
   }
 
@@ -6893,8 +6892,8 @@ final estaOcupada = horariosOcupados.contains(keyHora);
         Navigator.pop(context);
         setState(() {});
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Esta propuesta ya no está disponible'),
+          SnackBar(
+            content: Text(AppLocalizations.of(context)!.chatProposalUnavailable),
             backgroundColor: Colors.orange,
           ),
         );
@@ -8439,9 +8438,9 @@ else
                     onCerrarTrato: () {
                       if (_propuestaEncuentroPendiente) {
                         ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
+                          SnackBar(
                             content: Text(
-                              'Esperá a que se resuelva la propuesta de encuentro.',
+                              AppLocalizations.of(context)!.chatWaitForProposalResolution,
                             ),
                           ),
                         );
@@ -8516,6 +8515,38 @@ else
         ),       // cierra Container
       ),         // cierra ClipPath
     );           // cierra PreferredSize
+  }
+
+  String _textoMensajeRevision(String texto, String? remitenteId) {
+    const revisorId = 'EZMe6wgaX2W0D7sGUxHowHz5wDA2';
+    const contraparteId = 'oJyBfNlBeeeQ4BzfUvGuAuAUQJ43';
+
+    if (FirebaseAuth.instance.currentUser?.uid != revisorId ||
+        widget.otroUsuarioId != contraparteId ||
+        remitenteId != contraparteId) {
+      return texto;
+    }
+
+    final l10n = AppLocalizations.of(context)!;
+    return switch (texto) {
+      'Hola, quiero comprar este artículo. Podés tocar «Proponer encuentro» o, si preferís que yo lo proponga, esperá cinco minutos sin escribir.' =>
+        l10n.reviewBuyerIntro,
+      'Hola, quiero comprar este artículo. Activé el Escudo de Seguridad.' =>
+        l10n.reviewBuyerShieldIntro,
+      'Ya quiero concretar la compra. ¿Podés tocar «Proponer encuentro» y, después, «Cerrar trato», por favor?' =>
+        l10n.reviewBuyerReady,
+      'Ya acordamos la hora y el lugar. Podés tocar «Cerrar trato». Si preferís que yo lo solicite, esperá cinco minutos.' =>
+        l10n.reviewBuyerAgree,
+      'Hola, soy quien vende este artículo. Podés tocar «Proponer encuentro» para coordinar cuándo verlo.' =>
+        l10n.reviewSellerIntro,
+      'Ya acordamos la hora y el lugar. Podés tocar «Cerrar trato» para confirmar el encuentro.' =>
+        l10n.reviewSellerAgree,
+      '¡Listo! El encuentro quedó agendado. Podés verlo en tu agenda.' =>
+        l10n.reviewMeetingScheduled,
+      'Ya terminamos la verificación. Ahora podemos hablar por acá.' =>
+        l10n.reviewVerificationFinished,
+      _ => texto,
+    };
   }
 
   @override
@@ -8692,6 +8723,15 @@ else
                         Expanded(
                           child: GestureDetector(
                             onTap: () async {
+                              final finAviso = _finAvisoRenovacion;
+                              if (finAviso != null) {
+                                if (_cierreEsperandoRenovacion) return;
+                                _cierreEsperandoRenovacion = true;
+                                await finAviso.future;
+                                _cierreEsperandoRenovacion = false;
+                                if (!mounted) return;
+                              }
+
                               final hayPropuesta = await _hayPropuestaEncuentro();
                               if (!mounted) return;
 
@@ -8813,17 +8853,12 @@ else
                                           color: Color(0xFF0A5BE0),
                                           size: 48,
                                         ),
-                                        title: const Text(
-                                          'Es necesario un nuevo encuentro',
+                                        title: Text(
+                                          AppLocalizations.of(ctx)!.chatNewMeetingRequiredTitle,
                                           textAlign: TextAlign.center,
                                         ),
-                                        content: const Text(
-                                          'La fecha del encuentro anteriormente '
-                                          'aceptado ya pasó o faltan menos de '
-                                          '15 minutos.\n\n'
-                                          'Ambos confirmaron cerrar el trato. '
-                                          'Ahora deben acordar una nueva fecha '
-                                          'y hora para encontrarse.',
+                                        content: Text(
+                                          AppLocalizations.of(ctx)!.chatNewMeetingAfterBothConfirmedBody,
                                           textAlign: TextAlign.center,
                                         ),
                                         actionsAlignment: MainAxisAlignment.center,
@@ -9700,7 +9735,10 @@ if (_esSolicitudCalificacion(mensaje['texto'] ?? '')) {
                   // 🔥 TEXTO DEL MENSAJE (CON TACHADO)
                   if (mensaje['texto'] != null && mensaje['texto']!.isNotEmpty)
                     Text(
-                      mensaje['texto']!,
+                      _textoMensajeRevision(
+                        mensajeTexto,
+                        mensaje['usuario_id'],
+                      ),
                       style: TextStyle(
                         color: esMio ? Colors.white : Colors.black,
                         decoration: _mensajesTachados.contains(int.tryParse(mensajeId))

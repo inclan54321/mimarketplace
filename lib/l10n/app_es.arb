@@ -834,6 +834,41 @@
 "chatMeetingBothConfirmLock": "Si ambos confirman, el chat se bloquea hasta que se vean en persona.",
 "chatConversationAgreement": "La conversación parece haber llegado a un acuerdo.",
 "chatCancelMeetingBoth": "Esta acción anula el encuentro para ambos.",
+"reviewBuyerIntro": "Hola, quiero comprar este artículo. Podés tocar «Proponer encuentro» o, si preferís que yo lo proponga, esperá cinco minutos sin escribir.",
+"reviewBuyerShieldIntro": "Hola, quiero comprar este artículo. Activé el Escudo de Seguridad.",
+"reviewBuyerReady": "Ya quiero concretar la compra. ¿Podés tocar «Proponer encuentro» y, después, «Cerrar trato», por favor?",
+"reviewBuyerAgree": "Ya acordamos la hora y el lugar. Podés tocar «Cerrar trato». Si preferís que yo lo solicite, esperá cinco minutos.",
+"reviewSellerIntro": "Hola, soy quien vende este artículo. Podés tocar «Proponer encuentro» para coordinar cuándo verlo.",
+"reviewSellerAgree": "Ya acordamos la hora y el lugar. Podés tocar «Cerrar trato» para confirmar el encuentro.",
+"reviewMeetingScheduled": "¡Listo! El encuentro quedó agendado. Podés verlo en tu agenda.",
+"reviewVerificationFinished": "Ya terminamos la verificación. Ahora podemos hablar por acá.",
+"reviewPushMeetingProposal": "{name} te propuso un encuentro. Abrí el chat para revisar y aceptar la propuesta.",
+"@reviewPushMeetingProposal": {
+  "placeholders": {
+    "name": { "type": "String" }
+  }
+},
+"reviewPushCloseDeal": "{name} quiere cerrar el trato. Abrí el chat para confirmar o seguir conversando.",
+"@reviewPushCloseDeal": {
+  "placeholders": {
+    "name": { "type": "String" }
+  }
+},
+"chatNewMeetingRequiredTitle": "Es necesario un nuevo encuentro",
+"chatNewMeetingRequiredBody": "La fecha del encuentro anteriormente aceptado ya pasó o faltan menos de 15 minutos.\n\nPara cerrar el trato deben acordar una nueva fecha y hora.",
+"chatNewMeetingAfterBothConfirmedBody": "La fecha del encuentro anteriormente aceptado ya pasó o faltan menos de 15 minutos.\n\nAmbos confirmaron cerrar el trato. Ahora deben acordar una nueva fecha y hora para encontrarse.",
+"chatNotNow": "Ahora no",
+"chatRenewalSyncFailed": "No se pudo sincronizar el aviso. Volvé a abrir el chat.",
+"chatNoProposalsSent": "No se pudo enviar ninguna propuesta",
+"chatProposalsSent": "{count, plural, =1{✅ 1 propuesta enviada} other{✅ {count} propuestas enviadas}}",
+"@chatProposalsSent": {
+  "placeholders": {
+    "count": { "type": "int" }
+  }
+},
+"chatProposalUnavailable": "Esta propuesta ya no está disponible",
+"chatWaitForProposalResolution": "Esperá a que se resuelva la propuesta de encuentro.",
+"chatOtherUserAlreadyProposed": "El otro usuario ya propuso un encuentro. Revisá su propuesta en el chat.",
 "chatMeetingNotCompletedExplanation": "Lamentamos las molestias. No todos los encuentros se pueden concretar, y eso está bien: lo importante es cuidarnos entre todos.\n\nEl chat quedó cerrado. Eliminá este chat y volvé a abrirlo para seguir conversando."
   
 }

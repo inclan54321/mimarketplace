@@ -3872,6 +3872,126 @@ abstract class AppLocalizations {
   /// **'Esta acción anula el encuentro para ambos.'**
   String get chatCancelMeetingBoth;
 
+  /// No description provided for @reviewBuyerIntro.
+  ///
+  /// In es, this message translates to:
+  /// **'Hola, quiero comprar este artículo. Podés tocar «Proponer encuentro» o, si preferís que yo lo proponga, esperá cinco minutos sin escribir.'**
+  String get reviewBuyerIntro;
+
+  /// No description provided for @reviewBuyerShieldIntro.
+  ///
+  /// In es, this message translates to:
+  /// **'Hola, quiero comprar este artículo. Activé el Escudo de Seguridad.'**
+  String get reviewBuyerShieldIntro;
+
+  /// No description provided for @reviewBuyerReady.
+  ///
+  /// In es, this message translates to:
+  /// **'Ya quiero concretar la compra. ¿Podés tocar «Proponer encuentro» y, después, «Cerrar trato», por favor?'**
+  String get reviewBuyerReady;
+
+  /// No description provided for @reviewBuyerAgree.
+  ///
+  /// In es, this message translates to:
+  /// **'Ya acordamos la hora y el lugar. Podés tocar «Cerrar trato». Si preferís que yo lo solicite, esperá cinco minutos.'**
+  String get reviewBuyerAgree;
+
+  /// No description provided for @reviewSellerIntro.
+  ///
+  /// In es, this message translates to:
+  /// **'Hola, soy quien vende este artículo. Podés tocar «Proponer encuentro» para coordinar cuándo verlo.'**
+  String get reviewSellerIntro;
+
+  /// No description provided for @reviewSellerAgree.
+  ///
+  /// In es, this message translates to:
+  /// **'Ya acordamos la hora y el lugar. Podés tocar «Cerrar trato» para confirmar el encuentro.'**
+  String get reviewSellerAgree;
+
+  /// No description provided for @reviewMeetingScheduled.
+  ///
+  /// In es, this message translates to:
+  /// **'¡Listo! El encuentro quedó agendado. Podés verlo en tu agenda.'**
+  String get reviewMeetingScheduled;
+
+  /// No description provided for @reviewVerificationFinished.
+  ///
+  /// In es, this message translates to:
+  /// **'Ya terminamos la verificación. Ahora podemos hablar por acá.'**
+  String get reviewVerificationFinished;
+
+  /// No description provided for @reviewPushMeetingProposal.
+  ///
+  /// In es, this message translates to:
+  /// **'{name} te propuso un encuentro. Abrí el chat para revisar y aceptar la propuesta.'**
+  String reviewPushMeetingProposal(String name);
+
+  /// No description provided for @reviewPushCloseDeal.
+  ///
+  /// In es, this message translates to:
+  /// **'{name} quiere cerrar el trato. Abrí el chat para confirmar o seguir conversando.'**
+  String reviewPushCloseDeal(String name);
+
+  /// No description provided for @chatNewMeetingRequiredTitle.
+  ///
+  /// In es, this message translates to:
+  /// **'Es necesario un nuevo encuentro'**
+  String get chatNewMeetingRequiredTitle;
+
+  /// No description provided for @chatNewMeetingRequiredBody.
+  ///
+  /// In es, this message translates to:
+  /// **'La fecha del encuentro anteriormente aceptado ya pasó o faltan menos de 15 minutos.\n\nPara cerrar el trato deben acordar una nueva fecha y hora.'**
+  String get chatNewMeetingRequiredBody;
+
+  /// No description provided for @chatNewMeetingAfterBothConfirmedBody.
+  ///
+  /// In es, this message translates to:
+  /// **'La fecha del encuentro anteriormente aceptado ya pasó o faltan menos de 15 minutos.\n\nAmbos confirmaron cerrar el trato. Ahora deben acordar una nueva fecha y hora para encontrarse.'**
+  String get chatNewMeetingAfterBothConfirmedBody;
+
+  /// No description provided for @chatNotNow.
+  ///
+  /// In es, this message translates to:
+  /// **'Ahora no'**
+  String get chatNotNow;
+
+  /// No description provided for @chatRenewalSyncFailed.
+  ///
+  /// In es, this message translates to:
+  /// **'No se pudo sincronizar el aviso. Volvé a abrir el chat.'**
+  String get chatRenewalSyncFailed;
+
+  /// No description provided for @chatNoProposalsSent.
+  ///
+  /// In es, this message translates to:
+  /// **'No se pudo enviar ninguna propuesta'**
+  String get chatNoProposalsSent;
+
+  /// No description provided for @chatProposalsSent.
+  ///
+  /// In es, this message translates to:
+  /// **'{count, plural, =1{✅ 1 propuesta enviada} other{✅ {count} propuestas enviadas}}'**
+  String chatProposalsSent(int count);
+
+  /// No description provided for @chatProposalUnavailable.
+  ///
+  /// In es, this message translates to:
+  /// **'Esta propuesta ya no está disponible'**
+  String get chatProposalUnavailable;
+
+  /// No description provided for @chatWaitForProposalResolution.
+  ///
+  /// In es, this message translates to:
+  /// **'Esperá a que se resuelva la propuesta de encuentro.'**
+  String get chatWaitForProposalResolution;
+
+  /// No description provided for @chatOtherUserAlreadyProposed.
+  ///
+  /// In es, this message translates to:
+  /// **'El otro usuario ya propuso un encuentro. Revisá su propuesta en el chat.'**
+  String get chatOtherUserAlreadyProposed;
+
   /// No description provided for @chatMeetingNotCompletedExplanation.
   ///
   /// In es, this message translates to:

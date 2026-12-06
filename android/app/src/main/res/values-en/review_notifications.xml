@@ -1,0 +1,6 @@
+<resources>
+    <string name="review_proposal_title">Meeting proposal</string>
+    <string name="review_proposal_body">%1$s proposed a meeting. Open the chat to review and accept the proposal.</string>
+    <string name="review_close_title">Deal confirmation</string>
+    <string name="review_close_body">%1$s wants to close the deal. Open the chat to confirm or keep talking.</string>
+</resources>

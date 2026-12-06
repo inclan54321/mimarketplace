@@ -921,49 +921,48 @@ class AppLocalizationsEn extends AppLocalizations {
   String get ubicacionDelEncuentro => 'Meeting location';
 
   @override
-  String get verificarCuenta => 'Verificar cuenta';
+  String get verificarCuenta => 'Verify account';
 
   @override
-  String get verificaTuCuenta => 'Verificá tu cuenta';
+  String get verificaTuCuenta => 'Verify your account';
 
   @override
   String get obteneLaInsigniaDeVerificado =>
-      'Obtené la insignia de verificado en tu perfil';
+      'Get a verified badge on your profile';
 
   @override
-  String get paso1EnviaSinpe => 'Paso 1: Enviá el SINPE Móvil';
+  String get paso1EnviaSinpe => 'Step 1: Send the SINPE Móvil payment';
 
   @override
   String realizaSinpeDeMontoANumero(String monto) {
-    return 'Realizá un SINPE Móvil de $monto al número:';
+    return 'Send $monto via SINPE Móvil to this number:';
   }
 
   @override
-  String get paso2IngresaTuNumero => 'Paso 2: Ingresá tu número';
+  String get paso2IngresaTuNumero => 'Step 2: Enter your phone number';
 
   @override
   String get ingresaNumeroDesdeElQueEnviaste =>
-      'Ingresá el número de teléfono desde el que enviaste el SINPE:';
+      'Enter the phone number you sent the SINPE Móvil payment from:';
 
   @override
-  String get ejemploTelefono => 'Ej: 88888888';
+  String get ejemploTelefono => 'Example: 88888888';
 
   @override
-  String get confirmarPago => 'Confirmar pago';
+  String get confirmarPago => 'Confirm payment';
 
   @override
-  String get enviando => 'Enviando...';
+  String get enviando => 'Sending…';
 
   @override
-  String get porFavorIngresaTuTelefono =>
-      'Por favor, ingresá tu número de teléfono';
+  String get porFavorIngresaTuTelefono => 'Please enter your phone number';
 
   @override
-  String get solicitudEnviada => '¡Solicitud enviada!';
+  String get solicitudEnviada => 'Request submitted!';
 
   @override
   String get estamosVerificandoTuPago =>
-      'Estamos verificando tu pago. En breve recibirás la insignia de verificado en tu perfil.';
+      'We’re verifying your payment. Your verified badge will appear on your profile shortly.';
 
   @override
   String get porFavorEscribeUnMensaje => 'Please write a message';
@@ -1306,7 +1305,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get errorAlGuardarEnServidor => 'Error saving to server';
 
   @override
-  String get volverAlPerfil => 'Volver al perfil';
+  String get volverAlPerfil => 'Back to profile';
 
   @override
   String get chatShieldAccepted => '🛡️ Shield accepted';
@@ -2136,6 +2135,91 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get chatCancelMeetingBoth =>
       'This action cancels the meeting for both participants.';
+
+  @override
+  String get reviewBuyerIntro =>
+      'Hi, I\'d like to buy this item. You can tap “Propose a meeting,” or wait five minutes without sending a message if you\'d rather have me propose one.';
+
+  @override
+  String get reviewBuyerShieldIntro =>
+      'Hi, I\'d like to buy this item. I turned on the Safety Shield.';
+
+  @override
+  String get reviewBuyerReady =>
+      'I\'m ready to buy. Could you tap “Propose a meeting” and then “Close deal”?';
+
+  @override
+  String get reviewBuyerAgree =>
+      'We\'ve agreed on the time and place. You can tap “Close deal,” or wait five minutes if you\'d prefer me to request it.';
+
+  @override
+  String get reviewSellerIntro =>
+      'Hi, I\'m selling this item. Tap “Propose a meeting” to arrange a time to see it.';
+
+  @override
+  String get reviewSellerAgree =>
+      'We\'ve agreed on the time and place. Tap “Close deal” to confirm the meeting.';
+
+  @override
+  String get reviewMeetingScheduled =>
+      'All set! The meeting is scheduled. You can see it in your agenda.';
+
+  @override
+  String get reviewVerificationFinished =>
+      'We\'ve finished verification. We can chat here now.';
+
+  @override
+  String reviewPushMeetingProposal(String name) {
+    return '$name proposed a meeting. Open the chat to review and accept the proposal.';
+  }
+
+  @override
+  String reviewPushCloseDeal(String name) {
+    return '$name wants to close the deal. Open the chat to confirm or keep talking.';
+  }
+
+  @override
+  String get chatNewMeetingRequiredTitle => 'A new meeting is required';
+
+  @override
+  String get chatNewMeetingRequiredBody =>
+      'The previously accepted meeting time has already passed or is less than 15 minutes away.\n\nTo close the deal, agree on a new date and time.';
+
+  @override
+  String get chatNewMeetingAfterBothConfirmedBody =>
+      'The previously accepted meeting time has already passed or is less than 15 minutes away.\n\nYou both confirmed the deal. Now agree on a new date and time to meet.';
+
+  @override
+  String get chatNotNow => 'Not now';
+
+  @override
+  String get chatRenewalSyncFailed =>
+      'Could not sync the notice. Please reopen the chat.';
+
+  @override
+  String get chatNoProposalsSent => 'Could not send any proposals';
+
+  @override
+  String chatProposalsSent(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '✅ $count proposals sent',
+      one: '✅ 1 proposal sent',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get chatProposalUnavailable => 'This proposal is no longer available';
+
+  @override
+  String get chatWaitForProposalResolution =>
+      'Wait until the meeting proposal is resolved.';
+
+  @override
+  String get chatOtherUserAlreadyProposed =>
+      'The other user already proposed a meeting. Review their proposal in the chat.';
 
   @override
   String get chatMeetingNotCompletedExplanation =>

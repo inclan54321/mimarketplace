@@ -16110,6 +16110,8 @@ cron.schedule('* * * * *', async () => {
 
             aviso = {
                 token,
+                esPropuesta,
+                nombreComprador,
                 titulo: esPropuesta
                     ? 'Propuesta de encuentro'
                     : 'Quieren cerrar el trato',
@@ -16140,13 +16142,22 @@ cron.schedule('* * * * *', async () => {
                 const { getMessaging } = require('firebase-admin/messaging');
                 getMessaging().send({
                     token: aviso.token,
-                    notification: {
-                        title: aviso.titulo,
-                        body: aviso.mensaje,
+                    android: {
+                        notification: {
+                            titleLocKey: aviso.esPropuesta
+                                ? 'review_proposal_title'
+                                : 'review_close_title',
+                            bodyLocKey: aviso.esPropuesta
+                                ? 'review_proposal_body'
+                                : 'review_close_body',
+                            bodyLocArgs: [aviso.nombreComprador],
+                        },
                     },
                     data: {
                         tipo: evento.estado,
                         conversacionId: String(evento.id),
+                        aviso_revision: aviso.esPropuesta ? 'propuesta' : 'cerrar_trato',
+                        nombre_revision: aviso.nombreComprador,
                     },
                 }).then(() => {
                     console.log(`[DEMO GOOGLE] Push aceptado: ${evento.estado}, chat ${evento.id}`);
