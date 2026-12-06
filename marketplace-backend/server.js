@@ -15560,8 +15560,10 @@ async function enviarMensajeEscudoDemo(conversacionId, usuarioId, repetir = fals
             `SELECT usuario1_id, usuario2_id
              FROM conversaciones_app
              WHERE id = $1
+               AND producto_id = $2
+               AND vendedor_id = $3
              FOR UPDATE`,
-            [conversacionId]
+            [conversacionId, PRODUCTO_REVISION_GOOGLE, UID_GOOGLE_DEMO]
         );
 
         const chat = conversacion.rows[0];
@@ -20953,7 +20955,10 @@ app.post('/api/encuentro/:id/confirmar-identidad', verificarTokenFirebase, async
                          (conversacion_id, usuario_id, texto, imagen, fecha)
                      SELECT enc.conversacion_id, $2::text, $3::text, '', NOW()
                      FROM encuentros_agendados enc
+                     JOIN conversaciones_app c ON c.id = enc.conversacion_id
                      WHERE enc.id = $1
+                       AND c.producto_id = $4
+                       AND c.vendedor_id = $5
                        AND NOT EXISTS (
                            SELECT 1
                            FROM mensajes_app m
@@ -20965,7 +20970,9 @@ app.post('/api/encuentro/:id/confirmar-identidad', verificarTokenFirebase, async
                     [
                         id,
                         UID_CONTRAPARTE_GOOGLE_DEMO,
-                        'Ya terminamos la verificación. Ahora podemos hablar por acá.'
+                        'Ya terminamos la verificación. Ahora podemos hablar por acá.',
+                        PRODUCTO_REVISION_GOOGLE,
+                        UID_GOOGLE_DEMO
                     ]
                 );
 
