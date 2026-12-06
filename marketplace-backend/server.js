@@ -16646,54 +16646,90 @@ app.post('/api/encuentro/proponer', verificarTokenFirebase, bloquearSiSuspendido
         // (aún no aceptada/rechazada) en la misma fecha/hora, también
         // bloqueamos para evitar dos propuestas solapadas.
         // ============================================================
-        const choquePropuesta = await pool.query(
-            `SELECT p.id, p.usuario_propone_id, p.usuario_recibe_id, p.fecha_encuentro
-             FROM propuestas_encuentro p
-             WHERE p.estado = 'pendiente'
-               AND date_trunc('minute', p.fecha_encuentro) = date_trunc('minute', $1::timestamptz)
-               AND (
-                 p.usuario_propone_id IN ($2, $3)
-                 OR p.usuario_recibe_id IN ($2, $3)
-               )
-             LIMIT 1`,
-            [fecha_encuentro, usuario_propone_id, usuario_recibe_id]
-        );
+        const clientePropuesta = await pool.connect();
+        let result;
 
-        if (choquePropuesta.rows.length > 0) {
-            console.log(`>>> 🚫 Choque con propuesta pendiente el ${fecha_encuentro}`);
-            return res.status(409).json({
-                error: 'Ese día y hora ya tiene una propuesta pendiente. Elegí otro horario.',
-                codigo: 'HORARIO_OCUPADO',
-                fecha_ocupada: choquePropuesta.rows[0].fecha_encuentro,
-            });
+        try {
+            await clientePropuesta.query('BEGIN');
+            await clientePropuesta.query(
+                'SELECT id FROM conversaciones_app WHERE id = $1 FOR NO KEY UPDATE',
+                [conversacion_id]
+            );
+
+            const propuestaDelOtro = await clientePropuesta.query(
+                `SELECT id
+                 FROM propuestas_encuentro
+                 WHERE conversacion_id = $1
+                   AND usuario_propone_id = $2
+                   AND usuario_recibe_id = $3
+                   AND estado = 'pendiente'
+                 LIMIT 1`,
+                [conversacion_id, usuario_recibe_id, usuario_propone_id]
+            );
+
+            if (propuestaDelOtro.rowCount > 0) {
+                await clientePropuesta.query('ROLLBACK');
+                return res.status(409).json({
+                    error: 'El otro usuario ya propuso un encuentro. Revisá su propuesta en el chat.',
+                    codigo: 'PROPUESTA_DEL_OTRO_PENDIENTE',
+                });
+            }
+
+            const choquePropuesta = await clientePropuesta.query(
+                `SELECT p.id, p.usuario_propone_id, p.usuario_recibe_id, p.fecha_encuentro
+                 FROM propuestas_encuentro p
+                 WHERE p.estado = 'pendiente'
+                   AND date_trunc('minute', p.fecha_encuentro) = date_trunc('minute', $1::timestamptz)
+                   AND (
+                     p.usuario_propone_id IN ($2, $3)
+                     OR p.usuario_recibe_id IN ($2, $3)
+                   )
+                 LIMIT 1`,
+                [fecha_encuentro, usuario_propone_id, usuario_recibe_id]
+            );
+
+            if (choquePropuesta.rows.length > 0) {
+                await clientePropuesta.query('ROLLBACK');
+                return res.status(409).json({
+                    error: 'Ese día y hora ya tiene una propuesta pendiente. Elegí otro horario.',
+                    codigo: 'HORARIO_OCUPADO',
+                    fecha_ocupada: choquePropuesta.rows[0].fecha_encuentro,
+                });
+            }
+
+            result = await clientePropuesta.query(
+                `INSERT INTO propuestas_encuentro
+                 (conversacion_id, usuario_propone_id, usuario_recibe_id,
+                  provincia, canton, distrito, lugar_nombre, lugar_lat, lugar_lng,
+                  fecha_encuentro, estado)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'pendiente')
+                 RETURNING *`,
+                [
+                    conversacion_id, usuario_propone_id, usuario_recibe_id,
+                    provincia, canton, distrito,
+                    lugarCorto, lugar_lat, lugar_lng,
+                    fecha_encuentro
+                ]
+            );
+
+            await clientePropuesta.query(
+                `INSERT INTO mensajes_app (conversacion_id, usuario_id, texto, imagen, fecha)
+                 VALUES ($1, $2, $3, $4, NOW())`,
+                [
+                    conversacion_id,
+                    'SYSTEM',
+                    `||ENCUENTRO_PROPUESTA||${result.rows[0].id}`,
+                    ''
+                ]
+            );
+
+            await clientePropuesta.query('COMMIT');
+        } catch (error) {
+            await clientePropuesta.query('ROLLBACK');
+            throw error;
+        } finally {
+            clientePropuesta.release();
         }
-
-        const result = await pool.query(
-            `INSERT INTO propuestas_encuentro 
-             (conversacion_id, usuario_propone_id, usuario_recibe_id, 
-              provincia, canton, distrito, lugar_nombre, lugar_lat, lugar_lng, 
-              fecha_encuentro, estado)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'pendiente')
-             RETURNING *`,
-            [
-                conversacion_id, usuario_propone_id, usuario_recibe_id,
-                provincia, canton, distrito,
-                lugarCorto, lugar_lat, lugar_lng,
-                fecha_encuentro
-            ]
-        );
-
-        // 🔥 CREAR MENSAJE EN EL CHAT
-        await pool.query(
-            `INSERT INTO mensajes_app (conversacion_id, usuario_id, texto, imagen, fecha) 
-             VALUES ($1, $2, $3, $4, NOW())`,
-            [
-                conversacion_id,
-                'SYSTEM',
-                `||ENCUENTRO_PROPUESTA||${result.rows[0].id}`,
-                ''
-            ]
-        );
 
         // Publicar la renovación cuando la propuesta
         // ya fue guardada correctamente.

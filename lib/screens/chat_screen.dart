@@ -5475,8 +5475,31 @@ ListTile(
                                     print('>>> 📅 Nueva propuesta enviada: aviso celeste ocultado');
                                   }
                                 } else if (response.statusCode == 409) {
-                                  // 🔥 Horario ocupado detectado por el backend
                                   final err = jsonDecode(response.body);
+
+                                  if (err['codigo'] == 'PROPUESTA_DEL_OTRO_PENDIENTE') {
+                                    if (!mounted) return;
+                                    final navegador = Navigator.of(context);
+                                    final avisos = ScaffoldMessenger.of(this.context);
+
+                                    navegador.pop(); // Cerrar carga.
+                                    navegador.pop(); // Volver al chat.
+
+                                    avisos.showSnackBar(
+                                      SnackBar(
+                                        content: Text(err['error'].toString()),
+                                        backgroundColor: Colors.orange,
+                                        duration: const Duration(seconds: 4),
+                                      ),
+                                    );
+
+                                    await _cargarMensajes(
+                                      _conversacionIdActual,
+                                      forzar: true,
+                                    );
+                                    return;
+                                  }
+
                                   errorHorarioOcupado = err['error'] ??
                                       AppLocalizations.of(context)!.chatMeetingTimeOccupied;
                                 }
