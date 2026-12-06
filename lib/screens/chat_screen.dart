@@ -1961,7 +1961,9 @@ void dispose() {
                   data['mostrar_aviso_nueva_propuesta'] == true;
 
               if (_requiereNuevaPropuesta) {
-                _activarRenovacionLocal();
+                if (!_yoAbriCerrarTrato || !_mostrarBotonesCerrarTrato) {
+                  _activarRenovacionLocal();
+                }
               } else if (ambos) {
                 _usuarioConfirmoCerrarTrato = yoConfirme;
                 _otroUsuarioConfirmoCerrarTrato = otroConfirme;
@@ -5204,17 +5206,19 @@ ListTile(
   }
 
   Future<void> _mostrarAvisoRenovacion(
-    Map<String, dynamic> renovacion,
-  ) async {
+    Map<String, dynamic> renovacion, {
+    bool desdeCerrarTrato = false,
+  }) async {
     final id = renovacion['id'].toString();
+    final avisoYaVisto = renovacion['aviso_pendiente'] != true ||
+        _avisosRenovacionMostrados.contains(id);
 
     if (!mounted ||
         _chatBloqueado ||
         _encuentroNoPresentado ||
         _escudoOtroRechazo ||
         _avisoRenovacionEnCurso ||
-        renovacion['aviso_pendiente'] != true ||
-        _avisosRenovacionMostrados.contains(id)) {
+        (avisoYaVisto && !desdeCerrarTrato)) {
       return;
     }
 
@@ -8747,6 +8751,7 @@ else
                                       Map<String, dynamic>.from(
                                         data['renovacion'] as Map,
                                       ),
+                                      desdeCerrarTrato: true,
                                     );
 
                                     return;
