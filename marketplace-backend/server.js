@@ -16982,22 +16982,20 @@ app.put('/api/encuentro/propuesta/:id/aceptar', verificarTokenFirebase, async (r
             });
         }
 
-        // 2. Aceptar si la propuesta sigue pendiente y la hora aún no pasó.
+        // 2. Aceptar si la propuesta sigue pendiente.
         const result = await pool.query(
             `UPDATE propuestas_encuentro
              SET estado = 'aceptada', fecha_actualizacion = NOW()
              WHERE id = $1
                AND estado = 'pendiente'
-               AND fecha_encuentro >
-                   (clock_timestamp() AT TIME ZONE 'America/Costa_Rica')
              RETURNING *`,
             [id]
         );
 
         if (result.rows.length === 0) {
             return res.status(409).json({
-                error: 'La hora de la propuesta ya pasó o la propuesta dejó de estar pendiente.',
-                codigo: 'PROPUESTA_VENCIDA'
+                error: 'Esta propuesta ya no está pendiente.',
+                codigo: 'PROPUESTA_NO_PENDIENTE'
             });
         }
 
@@ -17881,6 +17879,7 @@ async function finalizarAvisoRenovacion(
 ) {
     const cliente = await pool.connect();
     let publicar = false;
+    let reiniciada = false;
 
     try {
         await cliente.query('BEGIN');
@@ -17939,6 +17938,42 @@ async function finalizarAvisoRenovacion(
               AND propuesta_vencida_id = $2
         `, [id, renovacion.id, uid]);
 
+        if (!soloIniciador) {
+            const resultado = await cliente.query(`
+                WITH reiniciada AS (
+                    DELETE FROM renovaciones_encuentro r
+                    USING conversaciones_app c
+                    WHERE r.conversacion_id = $1
+                      AND r.propuesta_vencida_id = $2
+                      AND c.id = r.conversacion_id
+                      AND c.usuario1_id = ANY(r.usuarios_avisados)
+                      AND c.usuario2_id = ANY(r.usuarios_avisados)
+                      AND NOT EXISTS (
+                          SELECT 1
+                          FROM propuestas_encuentro p
+                          WHERE p.conversacion_id = r.conversacion_id
+                            AND p.id > r.propuesta_vencida_id
+                            AND p.estado IN ('pendiente', 'aceptada', 'confirmada')
+                      )
+                    RETURNING c.id, c.usuario1_id, c.usuario2_id
+                ),
+                confirmaciones_borradas AS (
+                    DELETE FROM mensajes_app m
+                    USING reiniciada r
+                    WHERE m.conversacion_id = r.id
+                      AND m.usuario_id IN (r.usuario1_id, r.usuario2_id)
+                      AND m.texto = '||CERRAR_TRATO||' || m.usuario_id
+                )
+                UPDATE conversaciones_app c
+                SET quiere_cerrar_trato = FALSE
+                FROM reiniciada r
+                WHERE c.id = r.id
+                RETURNING c.id
+            `, [id, renovacion.id]);
+
+            reiniciada = resultado.rowCount > 0;
+        }
+
         await cliente.query('COMMIT');
 
     } catch (e) {
@@ -17948,10 +17983,10 @@ async function finalizarAvisoRenovacion(
         cliente.release();
     }
 
-    if (publicar) {
+    if (reiniciada || publicar) {
         global.broadcast(id, {
             tipo: 'estado_cambio',
-            estado: 'renovacion_encuentro',
+            estado: reiniciada ? 'cierre_trato_cancelado' : 'renovacion_encuentro',
         });
     }
 }

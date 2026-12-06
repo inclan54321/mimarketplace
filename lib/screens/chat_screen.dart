@@ -5320,6 +5320,7 @@ ListTile(
         );
       }
     } finally {
+      _avisosRenovacionMostrados.remove(id);
       _avisoRenovacionEnCurso = false;
     }
   }
