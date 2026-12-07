@@ -2786,6 +2786,12 @@ abstract class AppLocalizations {
   /// **'Encuentro confirmado'**
   String get chatMeetingConfirmed;
 
+  /// No description provided for @bannerMeetingConfirmedAt.
+  ///
+  /// In es, this message translates to:
+  /// **'Tu encuentro está confirmado para el {dateTime}. Revisá los detalles en la app.'**
+  String bannerMeetingConfirmedAt(String dateTime);
+
   /// No description provided for @chatMeetingNotFound.
   ///
   /// In es, this message translates to:
@@ -3871,6 +3877,162 @@ abstract class AppLocalizations {
   /// In es, this message translates to:
   /// **'Esta acción anula el encuentro para ambos.'**
   String get chatCancelMeetingBoth;
+
+  /// No description provided for @chatDeleteCancelMeetingFirst.
+  ///
+  /// In es, this message translates to:
+  /// **'Para borrar este chat, primero tenés que cancelar el encuentro agendado. ¿Querés cancelarlo?'**
+  String get chatDeleteCancelMeetingFirst;
+
+  /// No description provided for @chatDeleteWaitForMeetingExpiry.
+  ///
+  /// In es, this message translates to:
+  /// **'Falta menos de una hora para el encuentro o ya está en curso. Podés borrar el chat cuando el encuentro termine o caduque.'**
+  String get chatDeleteWaitForMeetingExpiry;
+
+  /// No description provided for @bannerChatUnlockedForProduct.
+  ///
+  /// In es, this message translates to:
+  /// **'Ya podés escribir en el chat de {product}.'**
+  String bannerChatUnlockedForProduct(String product);
+
+  /// No description provided for @bannerMeetingDidNotTakePlace.
+  ///
+  /// In es, this message translates to:
+  /// **'El encuentro no se realizó.'**
+  String get bannerMeetingDidNotTakePlace;
+
+  /// No description provided for @bannerAccountVerified.
+  ///
+  /// In es, this message translates to:
+  /// **'Tu cuenta está verificada.'**
+  String get bannerAccountVerified;
+
+  /// No description provided for @chatListSunday.
+  ///
+  /// In es, this message translates to:
+  /// **'Dom'**
+  String get chatListSunday;
+
+  /// No description provided for @chatListMeetingsAt.
+  ///
+  /// In es, this message translates to:
+  /// **'Encuentros a las {time}'**
+  String chatListMeetingsAt(String time);
+
+  /// No description provided for @chatListSellerNotFound.
+  ///
+  /// In es, this message translates to:
+  /// **'No se pudo identificar al vendedor. Volvé a guardar este contacto.'**
+  String get chatListSellerNotFound;
+
+  /// No description provided for @alertMeetingWith.
+  ///
+  /// In es, this message translates to:
+  /// **'Con'**
+  String get alertMeetingWith;
+
+  /// No description provided for @alertMeetingStatusUnavailable.
+  ///
+  /// In es, this message translates to:
+  /// **'Estado del encuentro no disponible.'**
+  String get alertMeetingStatusUnavailable;
+
+  /// No description provided for @alertCheckingMeetingStatus.
+  ///
+  /// In es, this message translates to:
+  /// **'Verificando estado del encuentro…'**
+  String get alertCheckingMeetingStatus;
+
+  /// No description provided for @alertMeetingInOneHour.
+  ///
+  /// In es, this message translates to:
+  /// **'Tu encuentro es en una hora. Llegá 10 minutos antes.'**
+  String get alertMeetingInOneHour;
+
+  /// No description provided for @alertMeetingInTenMinutes.
+  ///
+  /// In es, this message translates to:
+  /// **'Tu encuentro es en 10 minutos. Andá al lugar y hacé el reconocimiento facial.'**
+  String get alertMeetingInTenMinutes;
+
+  /// No description provided for @alertAttendanceConfirmed.
+  ///
+  /// In es, this message translates to:
+  /// **'El otro usuario confirmó que va a asistir. Confirmá tu asistencia también.'**
+  String get alertAttendanceConfirmed;
+
+  /// No description provided for @alertWaitingForSelfie.
+  ///
+  /// In es, this message translates to:
+  /// **'Esperando que el otro usuario se tome la selfie. Podés volver desde esta alerta cuando termine.'**
+  String get alertWaitingForSelfie;
+
+  /// No description provided for @alertCompareSelfie.
+  ///
+  /// In es, this message translates to:
+  /// **'Verificá la identidad del otro usuario. Tocá el botón para comparar su foto de perfil con su selfie.'**
+  String get alertCompareSelfie;
+
+  /// No description provided for @alertIdentityConfirmed.
+  ///
+  /// In es, this message translates to:
+  /// **'El otro usuario vio tu selfie y confirmó tu identidad.'**
+  String get alertIdentityConfirmed;
+
+  /// No description provided for @alertChatUnlocked.
+  ///
+  /// In es, this message translates to:
+  /// **'Ambos confirmaron la identidad del otro. El chat quedó desbloqueado.'**
+  String get alertChatUnlocked;
+
+  /// No description provided for @alertChatUnlockedAfterDeadline.
+  ///
+  /// In es, this message translates to:
+  /// **'Ambos realizaron la verificación facial. El plazo de comparación terminó y el chat fue desbloqueado.'**
+  String get alertChatUnlockedAfterDeadline;
+
+  /// No description provided for @alertMeetingCancelledIdentity.
+  ///
+  /// In es, this message translates to:
+  /// **'El encuentro se canceló porque se rechazó una verificación de identidad.'**
+  String get alertMeetingCancelledIdentity;
+
+  /// No description provided for @alertMeetingMissed.
+  ///
+  /// In es, this message translates to:
+  /// **'No llegaste al encuentro. Se marcó como no presentado.'**
+  String get alertMeetingMissed;
+
+  /// No description provided for @alertOtherUserMissedMeeting.
+  ///
+  /// In es, this message translates to:
+  /// **'El otro usuario no llegó. No recibís ninguna penalización. Eliminá el chat y volvé a abrirlo para seguir conversando.'**
+  String get alertOtherUserMissedMeeting;
+
+  /// No description provided for @alertLateArrival.
+  ///
+  /// In es, this message translates to:
+  /// **'Se registró una llegada tardía. Verificá tu identidad al menos cinco minutos antes de la hora programada.'**
+  String get alertLateArrival;
+
+  /// No description provided for @alertMeetingProposed.
+  ///
+  /// In es, this message translates to:
+  /// **'El otro usuario te propuso un encuentro. Abrí el chat para revisar la propuesta.'**
+  String get alertMeetingProposed;
+
+  /// No description provided for @alertOtherWantsToCloseDeal.
+  ///
+  /// In es, this message translates to:
+  /// **'El otro usuario quiere cerrar el trato. Abrí el chat para confirmar o seguir conversando.'**
+  String get alertOtherWantsToCloseDeal;
+
+  /// No description provided for @alertMeetingConfirmedDetails.
+  ///
+  /// In es, this message translates to:
+  /// **'Encuentro confirmado. Llegá a tiempo. Se requiere verificación facial y ubicación. El chat queda bloqueado hasta que se vean.'**
+  String get alertMeetingConfirmedDetails;
 
   /// No description provided for @reviewBuyerIntro.
   ///

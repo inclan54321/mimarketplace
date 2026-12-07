@@ -652,12 +652,70 @@ class _MainScreenState extends State<MainScreen>
             _ => null,
           };
 
-    final texto = (textoRevision ??
-            aviso.notification?.body ??
+    final textoOriginal = (aviso.notification?.body ??
             aviso.data['mensaje']?.toString() ??
             aviso.data['texto']?.toString() ??
             '')
         .trim();
+
+    final lineas = textoOriginal.split('\n');
+    final esRecordatorio = tipo == 'recordatorio_1h' ||
+        tipo == 'recordatorio_encuentro' ||
+        tipo == 'recordatorio_10m';
+
+    final lugar = aviso.data['lugar_nombre']?.toString().trim() ??
+        (esRecordatorio &&
+                lineas.length > 1 &&
+                (lineas.first == 'Tu encuentro es en 1 hora.' ||
+                    lineas.first == 'Estás a 10 minutos.')
+            ? lineas[1].trim()
+            : '');
+
+    final producto = aviso.data['producto_nombre']?.toString().trim() ??
+        RegExp(r'^Ya podés escribir en el chat de (.+)\.$')
+            .firstMatch(textoOriginal)
+            ?.group(1) ??
+        '';
+
+    final textoLocalizado = textoRevision ??
+        switch (tipo) {
+          'recordatorio_1h' ||
+          'recordatorio_encuentro' => l10n.alertMeetingInOneHour,
+          'recordatorio_10m' => l10n.alertMeetingInTenMinutes,
+          'confirmacion_asistencia' => l10n.alertAttendanceConfirmed,
+          'propuesta_encuentro' => l10n.alertMeetingProposed,
+          'propuesta_aceptada' => l10n.chatProposalAcceptedNotice,
+          'cerrar_trato' => l10n.alertOtherWantsToCloseDeal,
+          'trato_cerrado' => switch (
+              RegExp(
+                r'^Tu encuentro ha sido confirmado para el (.+?)\. Revisa los detalles en la aplicación\.$',
+              ).firstMatch(textoOriginal)?.group(1)) {
+            final String fecha => l10n.bannerMeetingConfirmedAt(fecha),
+            _ => l10n.chatMeetingConfirmed,
+          },
+          'encuentro_cancelado' => l10n.chatMeetingCancelledReopened,
+          'encuentro_cancelado_por_grabacion' =>
+            l10n.chatRecordingMeetingCancelledReason,
+          'escudo_rechazado' => l10n.chatShieldRejected,
+          'no_presentado' => l10n.bannerMeetingDidNotTakePlace,
+          'tardanza' => l10n.alertLateArrival,
+          'verificacion_cuenta' => l10n.bannerAccountVerified,
+          'chat_desbloqueado' => producto.isEmpty
+              ? l10n.alertChatUnlocked
+              : l10n.bannerChatUnlockedForProduct(producto),
+          _ => textoOriginal,
+        };
+
+    final detalles = tipo == 'no_presentado'
+        ? lineas
+            .map((linea) => linea.trim())
+            .where((linea) =>
+                linea.startsWith('📍 ') || linea.startsWith('🕐 '))
+        : [
+            if (esRecordatorio && lugar.isNotEmpty) lugar,
+          ];
+
+    final texto = [textoLocalizado, ...detalles].join('\n').trim();
     if (texto.isEmpty) return;
 
     final overlay = NotificationService.navigatorKey.currentState?.overlay;

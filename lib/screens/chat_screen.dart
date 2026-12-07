@@ -43,6 +43,20 @@ import 'package:path_provider/path_provider.dart';
 
 
 class ChatScreen extends StatefulWidget {
+  static String textoMensajeRevision(
+    AppLocalizations l10n,
+    String texto,
+    String? remitenteId,
+    String otroUsuarioId,
+  ) {
+    return _ChatScreenState.textoMensajeRevision(
+      l10n,
+      texto,
+      remitenteId,
+      otroUsuarioId,
+    );
+  }
+
   final String conversacionId;
   final String otroUsuario;
   final String otroUsuarioId;
@@ -8517,17 +8531,21 @@ else
     );           // cierra PreferredSize
   }
 
-  String _textoMensajeRevision(String texto, String? remitenteId) {
+  static String textoMensajeRevision(
+    AppLocalizations l10n,
+    String texto,
+    String? remitenteId,
+    String otroUsuarioId,
+  ) {
     const revisorId = 'EZMe6wgaX2W0D7sGUxHowHz5wDA2';
     const contraparteId = 'oJyBfNlBeeeQ4BzfUvGuAuAUQJ43';
 
     if (FirebaseAuth.instance.currentUser?.uid != revisorId ||
-        widget.otroUsuarioId != contraparteId ||
+        otroUsuarioId != contraparteId ||
         remitenteId != contraparteId) {
       return texto;
     }
 
-    final l10n = AppLocalizations.of(context)!;
     return switch (texto) {
       'Hola, quiero comprar este artículo. Podés tocar «Proponer encuentro» o, si preferís que yo lo proponga, esperá cinco minutos sin escribir.' =>
         l10n.reviewBuyerIntro,
@@ -9735,9 +9753,11 @@ if (_esSolicitudCalificacion(mensaje['texto'] ?? '')) {
                   // 🔥 TEXTO DEL MENSAJE (CON TACHADO)
                   if (mensaje['texto'] != null && mensaje['texto']!.isNotEmpty)
                     Text(
-                      _textoMensajeRevision(
+                      textoMensajeRevision(
+                        AppLocalizations.of(context)!,
                         mensajeTexto,
                         mensaje['usuario_id'],
+                        widget.otroUsuarioId,
                       ),
                       style: TextStyle(
                         color: esMio ? Colors.white : Colors.black,

@@ -11286,13 +11286,22 @@ app.post('/api/conversaciones/:id/ocultar', verificarTokenFirebase, async (req, 
         }
 
         // 1. MARCAR COMO OCULTA PARA ESTE USUARIO CON FECHA
-        await pool.query(
+        const ocultada = await pool.query(
             `INSERT INTO conversaciones_ocultas (conversacion_id, usuario_id, fecha_ocultado)
-             VALUES ($1, $2, NOW())
+             SELECT $1, $2, NOW()
+             WHERE NOT EXISTS (
+                 SELECT 1 FROM encuentros_agendados e
+                 WHERE e.conversacion_id = $1
+                   AND e.estado IN ('agendado', 'tarde')
+             )
              ON CONFLICT (conversacion_id, usuario_id) 
              DO UPDATE SET fecha_ocultado = NOW()`,
             [id, usuario_id]
         );
+
+        if (ocultada.rowCount === 0) {
+            return res.status(409).json({ codigo: 'BORRADO_ENCUENTRO_ACTIVO' });
+        }
 
         console.log(`>>> 👁️ Conversación ${id} ocultada para ${usuario_id}`);
 
@@ -18925,10 +18934,15 @@ app.get('/api/encuentro/agendado/:conversacion_id', verificarTokenFirebase, asyn
 
         // 🔒 El usuario está autorizado: consultar el encuentro
         const result = await pool.query(
-            `SELECT * FROM encuentros_agendados
-             WHERE conversacion_id = $1
-             ORDER BY id DESC LIMIT 1`,
-            [conversacion_id]
+            `SELECT e.*,
+                    e.fecha_encuentro <
+                        (clock_timestamp() AT TIME ZONE 'America/Costa_Rica')
+                        + INTERVAL '1 hour' AS borrado_dentro_de_una_hora
+             FROM encuentros_agendados e
+             WHERE e.conversacion_id = $1
+               AND (NOT $2::boolean OR e.estado IN ('agendado', 'tarde'))
+             ORDER BY e.id DESC LIMIT 1`,
+            [conversacion_id, req.query.para_borrar === '1']
         );
 
         if (result.rows.length === 0) {
@@ -19006,11 +19020,15 @@ app.post('/api/encuentro/cancelar/:id', verificarTokenFirebase, async (req, res)
         );
 
         const faltan = await cliente.query(
-            `SELECT EXTRACT(EPOCH FROM (fecha_encuentro - (NOW() AT TIME ZONE 'America/Costa_Rica'))) AS segundos
+            `SELECT EXTRACT(EPOCH FROM (fecha_encuentro - (clock_timestamp() AT TIME ZONE 'America/Costa_Rica'))) AS segundos
              FROM encuentros_agendados WHERE id = $1`,
             [id]
         );
         const segundos = parseFloat(faltan.rows[0]?.segundos || '0');
+
+        if (req.body?.desde_borrar_chat === true && segundos < 3600) {
+            return res.status(409).json({ codigo: 'BORRADO_ENCUENTRO_INMINENTE' });
+        }
 
         // 1) Ambos confirmaron → NO se puede cancelar
         if (yoConfirmado && otroConfirmado) {

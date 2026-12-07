@@ -281,21 +281,23 @@ class _AlertasScreenState extends State<AlertasScreen> {
 
     if (estado == null) {
       if (!_isLoading) {
-        return const Text('Estado del encuentro no disponible');
+        return Text(AppLocalizations.of(context)!.alertMeetingStatusUnavailable);
       }
 
-      return const Padding(
-        padding: EdgeInsets.symmetric(vertical: 8),
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            SizedBox(
+            const SizedBox(
               width: 16,
               height: 16,
               child: CircularProgressIndicator(strokeWidth: 2),
             ),
-            SizedBox(width: 8),
-            Flexible(child: Text('Verificando estado del encuentro…')),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(AppLocalizations.of(context)!.alertCheckingMeetingStatus),
+            ),
           ],
         ),
       );
@@ -545,6 +547,70 @@ class _AlertasScreenState extends State<AlertasScreen> {
     );
   }
 
+  String _mensajeAlertaLocalizado(
+    Map<String, dynamic> alerta,
+    AppLocalizations l10n,
+  ) {
+    final original = alerta['mensaje']?.toString() ?? '';
+    final limpio = _limpiarMensaje(original);
+    final texto = limpio.toLowerCase();
+
+    final localizado = switch (alerta['tipo']) {
+      'recordatorio_encuentro' => l10n.alertMeetingInOneHour,
+      'recordatorio_10m' => l10n.alertMeetingInTenMinutes,
+      'confirmacion_asistencia' => l10n.alertAttendanceConfirmed,
+      'esperando_verificacion' => l10n.alertWaitingForSelfie,
+      'verificar_identidad' => l10n.alertCompareSelfie,
+      'identidad_confirmada' => l10n.alertIdentityConfirmed,
+      'tardanza' => l10n.alertLateArrival,
+      'chat_desbloqueado' when texto.contains('plazo de comparación') =>
+        l10n.alertChatUnlockedAfterDeadline,
+      'chat_desbloqueado' => l10n.alertChatUnlocked,
+      'trato_cancelado' when texto.contains('identidad') =>
+        l10n.alertMeetingCancelledIdentity,
+      'no_presentado' when texto.contains('el otro usuario no llegó') =>
+        l10n.alertOtherUserMissedMeeting,
+      'no_presentado' => l10n.alertMeetingMissed,
+      'propuesta_encuentro' => l10n.alertMeetingProposed,
+      'encuentro' when texto.contains('te propuso un encuentro') =>
+        l10n.alertMeetingProposed,
+      'encuentro' when texto.contains('quiere cerrar el trato') =>
+        l10n.alertOtherWantsToCloseDeal,
+      'encuentro' when texto.contains('aceptó tu propuesta de encuentro') ||
+          texto.contains('aceptaste la propuesta de encuentro') =>
+        l10n.chatProposalAcceptedNotice,
+      'encuentro' when texto.contains('encuentro confirmado') =>
+        l10n.alertMeetingConfirmedDetails,
+      'encuentro' when texto.contains('canceló el encuentro') =>
+        l10n.chatMeetingCancelledReopened,
+      _ => null,
+    };
+
+    if (localizado == null) return limpio;
+
+    final referencia = alerta['referencia_encuentro']?.toString().trim() ?? '';
+    if (referencia.isNotEmpty) return localizado;
+
+    // Las alertas antiguas pueden traer lugar y fecha solo en el cuerpo.
+    final datos = original.split('\n').map((linea) => linea.trim()).where(
+      (linea) => linea.startsWith('🕐 ') ||
+          (linea.startsWith('📍 ') &&
+              !linea.startsWith('📍 Se activará el GPS')),
+    );
+
+    return [localizado, ...datos].join('\n');
+  }
+
+  String _referenciaAlertaLocalizada(
+    String referencia,
+    AppLocalizations l10n,
+  ) {
+    return referencia.replaceFirstMapped(
+      RegExp(r'(^| · )Con (?=[^·]+ · \d{2}/\d{2}/\d{4} \d{2}:\d{2})'),
+      (match) => '${match.group(1)}${l10n.alertMeetingWith} ',
+    );
+  }
+
   String _limpiarMensaje(String mensaje) {
     final limpio = mensaje
         .replaceAll(
@@ -773,7 +839,8 @@ class _AlertasScreenState extends State<AlertasScreen> {
                     final alerta = _alertas[index];
                     final esLeida = alerta['leida'] ?? false;
                     final tipo = alerta['tipo'] ?? 'info';
-                    final mensaje = alerta['mensaje'] ?? '';
+                    final l10n = AppLocalizations.of(context)!;
+                    final mensaje = _mensajeAlertaLocalizado(alerta, l10n);
                     final fecha = alerta['fecha'] != null
                         ? DateTime.parse(alerta['fecha'])
                             .toLocal()
@@ -922,7 +989,10 @@ class _AlertasScreenState extends State<AlertasScreen> {
                                           Padding(
                                             padding: const EdgeInsets.only(bottom: 5),
                                             child: Text(
-                                              referencia,
+                                              _referenciaAlertaLocalizada(
+                                                referencia,
+                                                l10n,
+                                              ),
                                               style: const TextStyle(
                                                 fontSize: 12,
                                                 color: Colors.white70,
@@ -931,7 +1001,7 @@ class _AlertasScreenState extends State<AlertasScreen> {
                                             ),
                                           ),
                                         Text(
-                                          _limpiarMensaje(mensaje),
+                                          mensaje,
                                           style: TextStyle(
                                             fontSize: 14,
                                             color: Colors.white,

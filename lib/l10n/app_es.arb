@@ -587,6 +587,12 @@
   "chatConfirmMeetingQuestion": "¿Confirmar encuentro?",
   "chatConfirm": "Confirmar",
   "chatMeetingConfirmed": "Encuentro confirmado",
+"bannerMeetingConfirmedAt": "Tu encuentro está confirmado para el {dateTime}. Revisá los detalles en la app.",
+"@bannerMeetingConfirmedAt": {
+  "placeholders": {
+    "dateTime": { "type": "String" }
+  }
+},
   "chatMeetingNotFound": "No se encontró el encuentro agendado",
   "chatMeetingCancelledReopened": "Encuentro cancelado. El chat volvió a abrirse.",
   "chatCannotCancelMeeting": "No se pudo cancelar",
@@ -834,6 +840,42 @@
 "chatMeetingBothConfirmLock": "Si ambos confirman, el chat se bloquea hasta que se vean en persona.",
 "chatConversationAgreement": "La conversación parece haber llegado a un acuerdo.",
 "chatCancelMeetingBoth": "Esta acción anula el encuentro para ambos.",
+"chatDeleteCancelMeetingFirst": "Para borrar este chat, primero tenés que cancelar el encuentro agendado. ¿Querés cancelarlo?",
+"chatDeleteWaitForMeetingExpiry": "Falta menos de una hora para el encuentro o ya está en curso. Podés borrar el chat cuando el encuentro termine o caduque.",
+"bannerChatUnlockedForProduct": "Ya podés escribir en el chat de {product}.",
+"@bannerChatUnlockedForProduct": {
+  "placeholders": {
+    "product": { "type": "String" }
+  }
+},
+"bannerMeetingDidNotTakePlace": "El encuentro no se realizó.",
+"bannerAccountVerified": "Tu cuenta está verificada.",
+"chatListSunday": "Dom",
+"chatListMeetingsAt": "Encuentros a las {time}",
+"@chatListMeetingsAt": {
+  "placeholders": {
+    "time": { "type": "String" }
+  }
+},
+"chatListSellerNotFound": "No se pudo identificar al vendedor. Volvé a guardar este contacto.",
+"alertMeetingWith": "Con",
+"alertMeetingStatusUnavailable": "Estado del encuentro no disponible.",
+"alertCheckingMeetingStatus": "Verificando estado del encuentro…",
+"alertMeetingInOneHour": "Tu encuentro es en una hora. Llegá 10 minutos antes.",
+"alertMeetingInTenMinutes": "Tu encuentro es en 10 minutos. Andá al lugar y hacé el reconocimiento facial.",
+"alertAttendanceConfirmed": "El otro usuario confirmó que va a asistir. Confirmá tu asistencia también.",
+"alertWaitingForSelfie": "Esperando que el otro usuario se tome la selfie. Podés volver desde esta alerta cuando termine.",
+"alertCompareSelfie": "Verificá la identidad del otro usuario. Tocá el botón para comparar su foto de perfil con su selfie.",
+"alertIdentityConfirmed": "El otro usuario vio tu selfie y confirmó tu identidad.",
+"alertChatUnlocked": "Ambos confirmaron la identidad del otro. El chat quedó desbloqueado.",
+"alertChatUnlockedAfterDeadline": "Ambos realizaron la verificación facial. El plazo de comparación terminó y el chat fue desbloqueado.",
+"alertMeetingCancelledIdentity": "El encuentro se canceló porque se rechazó una verificación de identidad.",
+"alertMeetingMissed": "No llegaste al encuentro. Se marcó como no presentado.",
+"alertOtherUserMissedMeeting": "El otro usuario no llegó. No recibís ninguna penalización. Eliminá el chat y volvé a abrirlo para seguir conversando.",
+"alertLateArrival": "Se registró una llegada tardía. Verificá tu identidad al menos cinco minutos antes de la hora programada.",
+"alertMeetingProposed": "El otro usuario te propuso un encuentro. Abrí el chat para revisar la propuesta.",
+"alertOtherWantsToCloseDeal": "El otro usuario quiere cerrar el trato. Abrí el chat para confirmar o seguir conversando.",
+"alertMeetingConfirmedDetails": "Encuentro confirmado. Llegá a tiempo. Se requiere verificación facial y ubicación. El chat queda bloqueado hasta que se vean.",
 "reviewBuyerIntro": "Hola, quiero comprar este artículo. Podés tocar «Proponer encuentro» o, si preferís que yo lo proponga, esperá cinco minutos sin escribir.",
 "reviewBuyerShieldIntro": "Hola, quiero comprar este artículo. Activé el Escudo de Seguridad.",
 "reviewBuyerReady": "Ya quiero concretar la compra. ¿Podés tocar «Proponer encuentro» y, después, «Cerrar trato», por favor?",

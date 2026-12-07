@@ -652,7 +652,136 @@ class _ChatListScreenState extends State<ChatListScreen>
   }
 
   // ===== ELIMINAR CHAT (solo para este usuario) =====
+  final Set<String> _chatsGestionandoBorrado = {};
+
   Future<void> _eliminarChat(String conversacionId, String nombreUsuario) async {
+    if (!_chatsGestionandoBorrado.add(conversacionId)) return;
+
+    try {
+      final puedeBorrar = await _resolverEncuentroParaBorrar(conversacionId);
+      if (mounted && puedeBorrar) {
+        await _confirmarEliminarChat(conversacionId, nombreUsuario);
+      }
+    } finally {
+      _chatsGestionandoBorrado.remove(conversacionId);
+    }
+  }
+
+  Future<bool?> _mostrarAvisoEncuentroAlBorrar({
+    required bool dentroDeUnaHora,
+  }) {
+    return showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        final l10n = AppLocalizations.of(dialogContext)!;
+
+        return AlertDialog(
+          title: Text(l10n.eliminarChat),
+          content: Text(
+            dentroDeUnaHora
+                ? l10n.chatDeleteWaitForMeetingExpiry
+                : l10n.chatDeleteCancelMeetingFirst,
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: Text(
+                dentroDeUnaHora ? l10n.chatUnderstood : l10n.chatGoBack,
+              ),
+            ),
+            if (!dentroDeUnaHora)
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, true),
+                child: Text(l10n.chatYesCancelMeeting),
+              ),
+          ],
+        );
+      },
+    );
+  }
+
+  Future<bool> _resolverEncuentroParaBorrar(String conversacionId) async {
+    const base = 'https://mimarketplace-production.up.railway.app';
+    const espera = Duration(seconds: 12);
+
+    try {
+      final token = await FirebaseAuth.instance.currentUser?.getIdToken();
+      if (!mounted || token == null) return false;
+
+      final headers = {'Authorization': 'Bearer $token'};
+      final consulta = await http
+          .get(
+            Uri.parse(
+              '$base/api/encuentro/agendado/$conversacionId?para_borrar=1',
+            ),
+            headers: headers,
+          )
+          .timeout(espera);
+
+      if (!mounted) return false;
+      if (consulta.statusCode != 200) {
+        throw Exception('HTTP ${consulta.statusCode}');
+      }
+
+      final datos = jsonDecode(consulta.body) as Map<String, dynamic>;
+      final encuentro = datos['encuentro'] as Map<String, dynamic>?;
+      if (encuentro == null) return true;
+
+      final aceptaCancelar = await _mostrarAvisoEncuentroAlBorrar(
+        dentroDeUnaHora: encuentro['borrado_dentro_de_una_hora'] != false,
+      );
+      if (!mounted || aceptaCancelar != true) return false;
+
+      final respuesta = await http
+          .post(
+            Uri.parse('$base/api/encuentro/cancelar/${encuentro['id']}'),
+            headers: {...headers, 'Content-Type': 'application/json'},
+            body: jsonEncode({'desde_borrar_chat': true}),
+          )
+          .timeout(espera);
+
+      if (!mounted) return false;
+      if (respuesta.statusCode == 200) {
+        _programarActualizacionBandeja();
+        return true;
+      }
+
+      final error = jsonDecode(respuesta.body) as Map<String, dynamic>;
+      final codigo = error['codigo'];
+      if (codigo == 'BORRADO_ENCUENTRO_INMINENTE') {
+        await _mostrarAvisoEncuentroAlBorrar(dentroDeUnaHora: true);
+        return false;
+      }
+
+      final l10n = AppLocalizations.of(context)!;
+      final mensaje = switch (codigo) {
+        'CANCELACION_BLOQUEADA_AMBOS_CONFIRMARON' =>
+          l10n.chatBothConfirmedCannotCancel,
+        'CANCELACION_PERDIDA_POR_NO_CONFIRMAR' =>
+          l10n.chatOnlyOtherCanCancel,
+        _ => l10n.chatCannotCancelMeeting,
+      };
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(mensaje)),
+      );
+      return false;
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(AppLocalizations.of(context)!.errorGenerico('$e')),
+          ),
+        );
+      }
+      return false;
+    }
+  }
+
+  Future<void> _confirmarEliminarChat(
+    String conversacionId,
+    String nombreUsuario,
+  ) async {
     print('>>> 🗑️🗑️🗑️ _eliminarChat LLAMADO - conversacionId: "$conversacionId" - nombre: $nombreUsuario');
     
     final confirm = await showDialog<bool>(
@@ -699,6 +828,19 @@ class _ChatListScreenState extends State<ChatListScreen>
 
         print('>>> 🗑️🗑️🗑️ STATUS: ${response.statusCode}');
         print('>>> 🗑️🗑️🗑️ BODY: ${response.body}');
+
+        if (!mounted) return;
+        if (response.statusCode == 409) {
+          final puedeBorrar = await _resolverEncuentroParaBorrar(conversacionId);
+          if (mounted && puedeBorrar) {
+            await _confirmarEliminarChat(conversacionId, nombreUsuario);
+          }
+          return;
+        }
+
+        if (response.statusCode != 200) {
+          throw Exception('HTTP ${response.statusCode}');
+        }
 
         if (response.statusCode == 200) {
           if (!mounted) return;
@@ -946,6 +1088,29 @@ class _ChatListScreenState extends State<ChatListScreen>
   }
 
   // ===== TAB CHATS =====
+  String _textoVistaPrevia(String? texto, AppLocalizations l10n) {
+    if (texto == null || texto.trim().isEmpty) return l10n.sinMensajes;
+
+    return switch (texto.split('||').elementAtOrNull(1)) {
+      'ENCUENTRO_PROPUESTA' ||
+      'ENCUENTRO_CONTRAPROPUESTA' => l10n.chatMeetingProposalTitle,
+      'ENCUENTRO_ACEPTADO' => l10n.chatProposalAcceptedNotice,
+      'ENCUENTRO_RECHAZADO' => l10n.chatProposalRejected,
+      'CERRAR_TRATO' => l10n.chatWaitingDealConfirmation,
+      'TRATO_CERRADO' => l10n.chatDealClosedTitle,
+      'TRATO_CANCELADO' => l10n.chatMeetingCancelledReopened,
+      'ENCUENTRO_NO_PRESENTADO' => l10n.chatMeetingNotHeld,
+      'ESCUDO_RECHAZADO' => l10n.chatShieldRejected,
+      'SEGUIR_CONVERSANDO' => l10n.chatUserWantsToContinueTalking,
+      'AMBOS_SEGUIR_CONVERSANDO' => l10n.chatBothContinueTalking,
+      'ARTICULO_VENDIDO' => l10n.chatItemSold,
+      'UBICACION' => l10n.chatLocationShared,
+      'PORTAFOLIO' => l10n.chatPortfolioShared,
+      'CALIFICACION_REALIZADA' => l10n.chatRatingThankYou,
+      _ => texto,
+    };
+  }
+
   Widget _buildTabChats(User? user) {
     if (_conversaciones.isEmpty) {
       return Center(
@@ -970,14 +1135,22 @@ class _ChatListScreenState extends State<ChatListScreen>
       itemCount: _conversaciones.length,
       itemBuilder: (context, index) {
         final chat = _conversaciones[index];
-        final otroUsuario = chat['usuario1_id'] == user?.uid
-            ? chat['nombre2'] ?? 'Usuario'
-            : chat['nombre1'] ?? 'Usuario';
-        final otroUsuarioId = chat['usuario1_id'] == user?.uid
-            ? chat['usuario2_id'] ?? ''
-            : chat['usuario1_id'] ?? '';
-        final productoNombre = chat['producto_nombre'] ?? 'Producto';
-        final ultimoMensaje = chat['ultimo_mensaje'] ?? 'Sin mensajes';
+        final l10n = AppLocalizations.of(context)!;
+        final otroUsuario = (chat['usuario1_id'] == user?.uid
+                ? chat['nombre2']
+                : chat['nombre1']) ??
+            l10n.usuario;
+        final otroUsuarioId = (chat['usuario1_id'] == user?.uid
+                ? chat['usuario2_id']
+                : chat['usuario1_id'])
+            ?.toString() ?? '';
+        final productoNombre = chat['producto_nombre'] ?? l10n.producto;
+        final ultimoMensaje = ChatScreen.textoMensajeRevision(
+          l10n,
+          _textoVistaPrevia(chat['ultimo_mensaje']?.toString(), l10n),
+          chat['ultimo_mensaje_usuario_id']?.toString(),
+          otroUsuarioId,
+        );
         final conversacionId = chat['id'].toString();
 
         // 🔥 DETECTAR SI HAY MENSAJES NUEVOS
@@ -1331,7 +1504,7 @@ class _ChatListScreenState extends State<ChatListScreen>
                               'otroUsuario': otroUsuario,
                               'otroUsuarioId': otroUsuarioId,
                               'productoNombre': productoNombre,
-                              'ultimoMensaje': ultimoMensaje,
+                              'ultimoMensaje': chat['ultimo_mensaje'],
                               'productoImagen':
                                   chat['producto_imagen'] ?? '',
                               'productoImagenMiniatura':
@@ -1569,8 +1742,11 @@ class _ChatListScreenState extends State<ChatListScreen>
                     // 🔥 LEER CAMPOS CON SNAKE_CASE (como los devuelve el backend)
                     final otroUsuario = item['otro_usuario'] ??
                         AppLocalizations.of(context)!.usuario;
-                    final ultimoMensaje = item['ultimo_mensaje'] ??
-                        AppLocalizations.of(context)!.sinMensajes;
+                    final ultimoGuardado = item['ultimo_mensaje']?.toString();
+                    final ultimoMensaje = _textoVistaPrevia(
+                      ultimoGuardado == 'Sin mensajes' ? null : ultimoGuardado,
+                      AppLocalizations.of(context)!,
+                    );
                     final fotoPerfil = item['foto_perfil'] ?? '';
                     final conversacionId = item['conversacion_id']?.toString() ?? '';
                     final fechaGuardado = item['fecha_guardado']?.toString();
@@ -1606,10 +1782,8 @@ class _ChatListScreenState extends State<ChatListScreen>
 
   if (vendedorId.isEmpty) {
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text(
-          'No se pudo identificar al vendedor. Volvé a guardar este contacto.',
-        ),
+      SnackBar(
+        content: Text(AppLocalizations.of(context)!.chatListSellerNotFound),
       ),
     );
     return;

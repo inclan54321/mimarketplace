@@ -1520,6 +1520,11 @@ class AppLocalizationsDe extends AppLocalizations {
   String get chatMeetingConfirmed => 'Treffen bestätigt';
 
   @override
+  String bannerMeetingConfirmedAt(String dateTime) {
+    return 'Tu encuentro está confirmado para el $dateTime. Revisá los detalles en la app.';
+  }
+
+  @override
   String get chatMeetingNotFound => 'Das geplante Treffen wurde nicht gefunden';
 
   @override
@@ -2164,6 +2169,107 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String get chatCancelMeetingBoth =>
       'Diese Aktion sagt das Treffen für beide Personen ab.';
+
+  @override
+  String get chatDeleteCancelMeetingFirst =>
+      'Para borrar este chat, primero tenés que cancelar el encuentro agendado. ¿Querés cancelarlo?';
+
+  @override
+  String get chatDeleteWaitForMeetingExpiry =>
+      'Falta menos de una hora para el encuentro o ya está en curso. Podés borrar el chat cuando el encuentro termine o caduque.';
+
+  @override
+  String bannerChatUnlockedForProduct(String product) {
+    return 'Ya podés escribir en el chat de $product.';
+  }
+
+  @override
+  String get bannerMeetingDidNotTakePlace => 'El encuentro no se realizó.';
+
+  @override
+  String get bannerAccountVerified => 'Tu cuenta está verificada.';
+
+  @override
+  String get chatListSunday => 'Dom';
+
+  @override
+  String chatListMeetingsAt(String time) {
+    return 'Encuentros a las $time';
+  }
+
+  @override
+  String get chatListSellerNotFound =>
+      'No se pudo identificar al vendedor. Volvé a guardar este contacto.';
+
+  @override
+  String get alertMeetingWith => 'Con';
+
+  @override
+  String get alertMeetingStatusUnavailable =>
+      'Estado del encuentro no disponible.';
+
+  @override
+  String get alertCheckingMeetingStatus => 'Verificando estado del encuentro…';
+
+  @override
+  String get alertMeetingInOneHour =>
+      'Tu encuentro es en una hora. Llegá 10 minutos antes.';
+
+  @override
+  String get alertMeetingInTenMinutes =>
+      'Tu encuentro es en 10 minutos. Andá al lugar y hacé el reconocimiento facial.';
+
+  @override
+  String get alertAttendanceConfirmed =>
+      'El otro usuario confirmó que va a asistir. Confirmá tu asistencia también.';
+
+  @override
+  String get alertWaitingForSelfie =>
+      'Esperando que el otro usuario se tome la selfie. Podés volver desde esta alerta cuando termine.';
+
+  @override
+  String get alertCompareSelfie =>
+      'Verificá la identidad del otro usuario. Tocá el botón para comparar su foto de perfil con su selfie.';
+
+  @override
+  String get alertIdentityConfirmed =>
+      'El otro usuario vio tu selfie y confirmó tu identidad.';
+
+  @override
+  String get alertChatUnlocked =>
+      'Ambos confirmaron la identidad del otro. El chat quedó desbloqueado.';
+
+  @override
+  String get alertChatUnlockedAfterDeadline =>
+      'Ambos realizaron la verificación facial. El plazo de comparación terminó y el chat fue desbloqueado.';
+
+  @override
+  String get alertMeetingCancelledIdentity =>
+      'El encuentro se canceló porque se rechazó una verificación de identidad.';
+
+  @override
+  String get alertMeetingMissed =>
+      'No llegaste al encuentro. Se marcó como no presentado.';
+
+  @override
+  String get alertOtherUserMissedMeeting =>
+      'El otro usuario no llegó. No recibís ninguna penalización. Eliminá el chat y volvé a abrirlo para seguir conversando.';
+
+  @override
+  String get alertLateArrival =>
+      'Se registró una llegada tardía. Verificá tu identidad al menos cinco minutos antes de la hora programada.';
+
+  @override
+  String get alertMeetingProposed =>
+      'El otro usuario te propuso un encuentro. Abrí el chat para revisar la propuesta.';
+
+  @override
+  String get alertOtherWantsToCloseDeal =>
+      'El otro usuario quiere cerrar el trato. Abrí el chat para confirmar o seguir conversando.';
+
+  @override
+  String get alertMeetingConfirmedDetails =>
+      'Encuentro confirmado. Llegá a tiempo. Se requiere verificación facial y ubicación. El chat queda bloqueado hasta que se vean.';
 
   @override
   String get reviewBuyerIntro =>

@@ -1496,6 +1496,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String get chatMeetingConfirmed => 'Meeting confirmed';
 
   @override
+  String bannerMeetingConfirmedAt(String dateTime) {
+    return 'Your meeting is confirmed for $dateTime. See the details in the app.';
+  }
+
+  @override
   String get chatMeetingNotFound => 'The scheduled meeting could not be found';
 
   @override
@@ -2135,6 +2140,106 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get chatCancelMeetingBoth =>
       'This action cancels the meeting for both participants.';
+
+  @override
+  String get chatDeleteCancelMeetingFirst =>
+      'To delete this chat, you must first cancel the scheduled meeting. Do you want to cancel it?';
+
+  @override
+  String get chatDeleteWaitForMeetingExpiry =>
+      'The meeting starts in less than an hour or is already in progress. You can delete this chat once the meeting ends or expires.';
+
+  @override
+  String bannerChatUnlockedForProduct(String product) {
+    return 'You can now send messages in the chat for $product.';
+  }
+
+  @override
+  String get bannerMeetingDidNotTakePlace => 'The meeting did not take place.';
+
+  @override
+  String get bannerAccountVerified => 'Your account is verified.';
+
+  @override
+  String get chatListSunday => 'Sun';
+
+  @override
+  String chatListMeetingsAt(String time) {
+    return 'Meetings at $time';
+  }
+
+  @override
+  String get chatListSellerNotFound =>
+      'Could not identify the seller. Save this contact again.';
+
+  @override
+  String get alertMeetingWith => 'With';
+
+  @override
+  String get alertMeetingStatusUnavailable => 'Meeting status is unavailable.';
+
+  @override
+  String get alertCheckingMeetingStatus => 'Checking meeting status…';
+
+  @override
+  String get alertMeetingInOneHour =>
+      'Your meeting is in one hour. Please arrive 10 minutes early.';
+
+  @override
+  String get alertMeetingInTenMinutes =>
+      'Your meeting is in 10 minutes. Go to the meeting location and complete facial verification.';
+
+  @override
+  String get alertAttendanceConfirmed =>
+      'The other user confirmed their attendance. Please confirm yours as well.';
+
+  @override
+  String get alertWaitingForSelfie =>
+      'Waiting for the other user to take their selfie. You can return from this alert when they’re done.';
+
+  @override
+  String get alertCompareSelfie =>
+      'Verify the other user’s identity. Tap the button to compare their profile photo with their selfie.';
+
+  @override
+  String get alertIdentityConfirmed =>
+      'The other user viewed your selfie and confirmed your identity.';
+
+  @override
+  String get alertChatUnlocked =>
+      'You both confirmed each other’s identity. The chat is unlocked.';
+
+  @override
+  String get alertChatUnlockedAfterDeadline =>
+      'You both completed facial verification. The comparison window ended and the chat was unlocked.';
+
+  @override
+  String get alertMeetingCancelledIdentity =>
+      'The meeting was cancelled because an identity verification was rejected.';
+
+  @override
+  String get alertMeetingMissed =>
+      'You didn’t attend the meeting. It was marked as a no-show.';
+
+  @override
+  String get alertOtherUserMissedMeeting =>
+      'The other user didn’t arrive. You won’t receive a penalty. Delete and reopen the chat to continue talking.';
+
+  @override
+  String get alertLateArrival =>
+      'A late arrival was recorded. Verify your identity at least five minutes before the scheduled meeting.';
+
+  @override
+  String get alertMeetingProposed =>
+      'The other user proposed a meeting. Open the chat to review the proposal.';
+
+  @override
+  String get alertOtherWantsToCloseDeal =>
+      'The other user wants to close the deal. Open the chat to confirm or keep talking.';
+
+  @override
+  String get alertMeetingConfirmedDetails =>
+      'Meeting confirmed. Please arrive on time. Facial verification and location are required. The chat stays locked until you meet.';
 
   @override
   String get reviewBuyerIntro =>
