@@ -49,6 +49,11 @@ class _SellScreenState extends State<SellScreen> {
   }
 
   final Map<String, Map<String, dynamic>> categoriasConSubcategorias = const {
+    'Servicios': {
+      'imagen': 'servicios.png',
+      'colorInicio': Color(0xFF2563EB),
+      'colorFin': Color(0xFF0891B2),
+    },
     'Electrónicos': {
       'imagen': 'electronica.png',
       'subcategorias': ['Televisores', 'Audio', 'Cámaras', 'Drones', 'Accesorios'],
@@ -82,7 +87,7 @@ class _SellScreenState extends State<SellScreen> {
       'colorFin': Color(0xFF8B5CF6),
     },
     'Automóviles': {
-      'imagen': 'automoviles.jpg',
+      'imagen': 'automoviles.png',
       'subcategorias': ['Automóviles', 'Motocicletas', 'Repuestos', 'Llantas', 'Accesorios'],
       'icono': Icons.directions_car,
       'subtitulo': 'Autos, Motos, Repuestos',
@@ -176,6 +181,7 @@ class _SellScreenState extends State<SellScreen> {
       case 'Juegos de Mesa': return l10n.catJuegosDeMesa;
       case 'Juguetes': return l10n.catJuguetes;
       case 'Figuras': return l10n.catFiguras;
+      case 'Servicios': return l10n.catServicios;
       default: return categoria;
     }
   }
@@ -193,6 +199,7 @@ class _SellScreenState extends State<SellScreen> {
       case 'Juegos de Mesa': return l10n.subJuegosDeMesa;
       case 'Juguetes': return l10n.subJuguetes;
       case 'Figuras': return l10n.subFiguras;
+      case 'Servicios': return l10n.subServicios;
       default: return '';
     }
   }
@@ -200,8 +207,12 @@ class _SellScreenState extends State<SellScreen> {
   @override
   Widget build(BuildContext context) {
     // 🔥 Filtrar categorías según lo que el usuario escribió
+    final l10n = AppLocalizations.of(context)!;
+    final filtro = _filtro.trim().toLowerCase();
     final List<String> categorias = categoriasConSubcategorias.keys
-        .where((c) => c.toLowerCase().contains(_filtro.toLowerCase()))
+        .where((categoria) =>
+            categoria.toLowerCase().contains(filtro) ||
+            _nombreCategoria(l10n, categoria).toLowerCase().contains(filtro))
         .toList();
 
     return Scaffold(

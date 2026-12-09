@@ -1007,8 +1007,7 @@ class _AlertasScreenState extends State<AlertasScreen> {
                                             color: Colors.white,
                                             fontWeight: esLeida ? FontWeight.normal : FontWeight.w600,
                                           ),
-                                          maxLines: (tipo == 'encuentro' || tipo == 'recordatorio_encuentro') ? 10 : 2,
-                                          overflow: TextOverflow.ellipsis,
+                                          softWrap: true,
                                         ),
                                         const SizedBox(height: 4),
                                         Text(

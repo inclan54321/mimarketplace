@@ -1022,6 +1022,18 @@ abstract class AppLocalizations {
   /// **'Figuras'**
   String get catFiguras;
 
+  /// No description provided for @catServicios.
+  ///
+  /// In es, this message translates to:
+  /// **'Servicios'**
+  String get catServicios;
+
+  /// No description provided for @subServicios.
+  ///
+  /// In es, this message translates to:
+  /// **'Hogar, belleza, clases y más'**
+  String get subServicios;
+
   /// No description provided for @catAutomoviles.
   ///
   /// In es, this message translates to:
@@ -1429,6 +1441,12 @@ abstract class AppLocalizations {
   /// In es, this message translates to:
   /// **'Producto no disponible'**
   String get productoNoDisponible;
+
+  /// No description provided for @productoErrorComprobarDisponibilidad.
+  ///
+  /// In es, this message translates to:
+  /// **'No se pudo comprobar la disponibilidad. Intentá de nuevo.'**
+  String get productoErrorComprobarDisponibilidad;
 
   /// No description provided for @errorCompra.
   ///

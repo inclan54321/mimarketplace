@@ -206,6 +206,8 @@
   "catJuegosDeMesa": "Juegos de Mesa",
   "catJuguetes": "Juguetes",
   "catFiguras": "Figuras",
+  "catServicios": "Servicios",
+  "subServicios": "Hogar, belleza, clases y más",
   "catAutomoviles": "Automóviles",
   "catHerramientas": "Herramientas",
   "catRopaYCalzado": "Ropa y Calzado",
@@ -292,6 +294,7 @@
   "sinAnunciosPor7Dias": "Sin anuncios por 7 días",
   "yaTenesAnunciosEliminados": "Ya tenés los anuncios eliminados",
   "productoNoDisponible": "Producto no disponible",
+  "productoErrorComprobarDisponibilidad": "No se pudo comprobar la disponibilidad. Intentá de nuevo.",
   "errorCompra": "Error: {detalle}",
   "@errorCompra": {
     "placeholders": { "detalle": { "type": "String" } }

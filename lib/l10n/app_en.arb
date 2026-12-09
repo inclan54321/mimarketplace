@@ -117,6 +117,8 @@
   "catJuegosDeMesa": "Board Games",
   "catJuguetes": "Toys",
   "catFiguras": "Figures",
+  "catServicios": "Services",
+  "subServicios": "Home, beauty, lessons and more",
   "catAutomoviles": "Cars",
   "catHerramientas": "Tools",
   "catRopaYCalzado": "Clothing & Footwear",
@@ -185,6 +187,7 @@
   "sinAnunciosPor7Dias": "Ad-free for 7 days",
   "yaTenesAnunciosEliminados": "Ads have already been removed",
   "productoNoDisponible": "Product unavailable",
+  "productoErrorComprobarDisponibilidad": "Couldn't check availability. Try again.",
   "errorCompra": "Error: {detalle}",
   "@errorCompra": {
     "placeholders": { "detalle": { "type": "String" } }

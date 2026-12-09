@@ -503,6 +503,12 @@ class AppLocalizationsJa extends AppLocalizations {
   String get catFiguras => 'フィギュア';
 
   @override
+  String get catServicios => 'Servicios';
+
+  @override
+  String get subServicios => 'Hogar, belleza, clases y más';
+
+  @override
   String get catAutomoviles => '自動車';
 
   @override
@@ -716,6 +722,10 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get productoNoDisponible => '利用できない商品です';
+
+  @override
+  String get productoErrorComprobarDisponibilidad =>
+      'No se pudo comprobar la disponibilidad. Intentá de nuevo.';
 
   @override
   String errorCompra(String detalle) {

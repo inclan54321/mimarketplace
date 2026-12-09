@@ -5838,7 +5838,7 @@ function crearRateLimitLectura(nombre, maxRequests, ventanaMs = 60 * 1000) {
 
 // Instancias con distintos límites
 const rateLimitProductos = crearRateLimitLectura('productos', 60);
-const rateLimitProducto = crearRateLimitLectura('producto', 60);
+
 const rateLimitVendedor = crearRateLimitLectura('vendedor', 30);
 const rateLimitBuscar = crearRateLimitLectura('buscar', 20);
 const rateLimitCategoria = crearRateLimitLectura('categoria', 60);
@@ -8815,7 +8815,7 @@ app.post('/api/productos/:id/impulsar', verificarTokenFirebase, async (req, res)
   }
 });
 
-app.get('/api/productos/:id', rateLimitProducto, verificarTokenOpcional, async (req, res) => {
+app.get('/api/productos/:id', verificarTokenOpcional, async (req, res) => {
     try {
         const { id } = req.params;
         console.log('>>> ID RECIBIDO EN GET /api/productos/:id:', id);

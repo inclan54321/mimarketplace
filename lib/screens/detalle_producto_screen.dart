@@ -17,6 +17,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 
 class DetalleProductoScreen extends StatefulWidget {
+  static final _productosNoDisponibles = StreamController<int>.broadcast();
+
+  static Stream<int> get productosNoDisponibles =>
+      _productosNoDisponibles.stream;
   final Producto producto;
   final VoidCallback? onBloqueoCambiado; // ✅ ESTE PARÁMETRO ES OBLIGATORIO
   final bool reproducirAudio; // 🔊 false cuando se entra desde la imagen destacada
@@ -26,7 +30,88 @@ class DetalleProductoScreen extends StatefulWidget {
     required this.producto,
     this.onBloqueoCambiado, // ✅ ESTO VA AQUÍ
     this.reproducirAudio = true,
+    this.productoYaValidado = false,
   });
+
+  final bool productoYaValidado;
+  static final Set<NavigatorState> _validacionesEnCurso = {};
+
+  static Future<void> abrirVerificado(
+    BuildContext context, {
+    required Producto producto,
+    VoidCallback? onNoDisponible,
+    VoidCallback? onBloqueoCambiado,
+    bool reproducirAudio = true,
+  }) async {
+    final navegador = Navigator.of(context);
+    if (!_validacionesEnCurso.add(navegador)) return;
+
+    final ruta = ModalRoute.of(context);
+    final usuario = FirebaseAuth.instance.currentUser;
+
+    try {
+      final token = await usuario?.getIdToken();
+      final respuesta = await http.get(
+        Uri.https(
+          'mimarketplace-production.up.railway.app',
+          '/api/productos/${producto.id}',
+        ),
+        headers: {
+          if (token != null) 'Authorization': 'Bearer $token',
+        },
+      ).timeout(const Duration(seconds: 8));
+
+      if (!context.mounted ||
+          ruta?.isCurrent == false ||
+          FirebaseAuth.instance.currentUser?.uid != usuario?.uid) {
+        return;
+      }
+
+      Map<String, dynamic>? datos;
+      if (respuesta.statusCode == 200) {
+        datos = jsonDecode(respuesta.body) as Map<String, dynamic>;
+      } else if (respuesta.statusCode != 404 &&
+          respuesta.statusCode != 410) {
+        throw StateError('HTTP ${respuesta.statusCode}');
+      }
+
+      if (datos == null ||
+          datos['vendido'] == true ||
+          datos['estado'] != 'activo' ||
+          datos['estado_moderacion'] != 'aprobado') {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(AppLocalizations.of(context)!.productoNoDisponible),
+          ),
+        );
+        onNoDisponible?.call();
+        return;
+      }
+
+      final actualizado = Producto.fromJson(datos);
+      await navegador.push<void>(
+        MaterialPageRoute(
+          builder: (_) => DetalleProductoScreen(
+            producto: actualizado,
+            onBloqueoCambiado: onBloqueoCambiado,
+            reproducirAudio: reproducirAudio,
+            productoYaValidado: true,
+          ),
+        ),
+      );
+    } catch (_) {
+      if (!context.mounted || ruta?.isCurrent == false) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            AppLocalizations.of(context)!.productoErrorComprobarDisponibilidad,
+          ),
+        ),
+      );
+    } finally {
+      _validacionesEnCurso.remove(navegador);
+    }
+  }
 
   @override
   State<DetalleProductoScreen> createState() => _DetalleProductoScreenState();
@@ -40,6 +125,13 @@ class _DetalleProductoScreenState extends State<DetalleProductoScreen> {
   int _imagenActual = 0;
   final PageController _pageController = PageController();
   late Producto _producto;
+  bool _productoNoDisponible = false;
+
+  Future<void> _mostrarProductoNoDisponible() async {
+    setState(() => _productoNoDisponible = true);
+    _autoScrollTimer?.cancel();
+    await _audioPlayer.stop();
+  }
 
   // 🔊 AUDIO DEL PRODUCTO (se reproduce al entrar al detalle)
   final AudioPlayer _audioPlayer = AudioPlayer();
@@ -84,7 +176,9 @@ class _DetalleProductoScreenState extends State<DetalleProductoScreen> {
     super.initState();
     _producto = widget.producto;
     _fotoVendedorLocal = widget.producto.vendedorFoto ?? '';
-    _recargarProductoFresco();
+    if (!widget.productoYaValidado) {
+      _recargarProductoFresco();
+    }
     _iniciarAudioSiCorresponde();
     _verificarFavorito();
     _cargarFotoVendedorSiFalta();
@@ -141,8 +235,29 @@ class _DetalleProductoScreenState extends State<DetalleProductoScreen> {
         ),
       );
       print('>>> FRESCO status: ${r.statusCode}');
+      if (!mounted) return;
+
+      if (r.statusCode == 404 || r.statusCode == 410) {
+        DetalleProductoScreen._productosNoDisponibles.add(_producto.id);
+        await _mostrarProductoNoDisponible();
+        return;
+      }
+
       if (r.statusCode == 200) {
         final data = jsonDecode(r.body);
+        final vendido = data['vendido'] == true || data['estado'] == 'vendido';
+
+        if (vendido) {
+          DetalleProductoScreen._productosNoDisponibles.add(_producto.id);
+
+          final esPropietario =
+              _usuarioId.isNotEmpty && data['vendedor_id'] == _usuarioId;
+          if (!esPropietario) {
+            await _mostrarProductoNoDisponible();
+            return;
+          }
+        }
+
         print('>>> FRESCO verificado: ${data['vendedor_verificado']}');
         print('>>> FRESCO audio_url: ${data['audio_url']}');
         // 🔊 Si el audio aún no arrancó, intentarlo con el producto fresco
@@ -173,7 +288,7 @@ class _DetalleProductoScreenState extends State<DetalleProductoScreen> {
 
   // 🔥 AUTO-SCROLL DE LA DESCRIPCIÓN (UNA SOLA VEZ)
   void _iniciarAutoScroll() {
-    if (!mounted) return;
+    if (!mounted || _productoNoDisponible) return;
     if (!_descripcionController.hasClients) {
       // Reintentar en el próximo frame si todavía no tiene clientes
       WidgetsBinding.instance.addPostFrameCallback((_) => _iniciarAutoScroll());
@@ -1082,6 +1197,15 @@ Future<void> _enviarDenuncia(String motivo) async {
 
   @override
   Widget build(BuildContext context) {
+    if (_productoNoDisponible) {
+      return Scaffold(
+        appBar: AppBar(),
+        body: Center(
+          child: Text(AppLocalizations.of(context)!.productoNoDisponible),
+        ),
+      );
+    }
+
     print('>>> DETALLE PRODUCTO - build ejecutado');
     print('>>> Producto: ${_producto.nombre}');
     print('>>> Vendedor ID: ${_producto.vendedorId}');

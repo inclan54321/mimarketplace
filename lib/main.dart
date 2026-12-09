@@ -60,6 +60,7 @@ Future<void> _mostrarLlamadaCallkit(Map<String, dynamic> data) async {
     android: const AndroidParams(
       isCustomNotification: true,
       isShowLogo: true,
+      logoUrl: 'assets/icon/icon.png',
       ringtonePath: 'system_ringtone_default',
       backgroundColor: '#0A5BE0',
       actionColor: '#22C55E',
@@ -759,8 +760,7 @@ class _MainScreenState extends State<MainScreen>
                           Expanded(
                             child: Text(
                               texto,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
+                              softWrap: true,
                               style: const TextStyle(
                                 color: Color(0xFF161B22),
                                 fontSize: 14,

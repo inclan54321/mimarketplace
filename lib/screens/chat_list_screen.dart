@@ -166,6 +166,12 @@ class _ChatListScreenState extends State<ChatListScreen>
   Timer? _timerBandeja;
   Future<void>? _cargaBandejaEnCurso;
   String? _ultimaRespuestaBandeja;
+  static const _duracionCacheEncuentro = Duration(seconds: 60);
+
+  final _cacheEncuentrosParaBorrar = <String, ({
+    DateTime consultado,
+    Map<String, dynamic>? encuentro,
+  })>{};
 
   // ===== CARGAR CONVERSACIONES =====
   Future<void> _cargarConversaciones({bool soloSiCambio = false}) async {
@@ -243,7 +249,7 @@ class _ChatListScreenState extends State<ChatListScreen>
             final convId = chat['id'].toString();
             final r = await http.get(
               Uri.parse(
-                'https://mimarketplace-production.up.railway.app/api/encuentro/conversacion/$convId',
+                'https://mimarketplace-production.up.railway.app/api/encuentro/agendado/$convId?para_borrar=1',
               ),
               headers: {
                 if (idToken != null) 'Authorization': 'Bearer $idToken',
@@ -252,7 +258,13 @@ class _ChatListScreenState extends State<ChatListScreen>
             print('>>> 🟢 conv=$convId status=${r.statusCode} body=${r.body}');
             if (r.statusCode == 200) {
               final data = jsonDecode(r.body);
-              final encuentro = data['encuentro'];
+              final encuentro = data['encuentro'] as Map<String, dynamic>?;
+              if (mounted && FirebaseAuth.instance.currentUser?.uid == user.uid) {
+                _cacheEncuentrosParaBorrar['${user.uid}:$convId'] = (
+                  consultado: DateTime.now(),
+                  encuentro: encuentro,
+                );
+              }
               print('>>> 🟢 conv=$convId encuentro=$encuentro estado=${encuentro?['estado']} fechaRaw=${encuentro?['fecha_encuentro']}');
               if (encuentro != null) {
                 final estado = (encuentro['estado'] ?? '').toString();
@@ -653,9 +665,37 @@ class _ChatListScreenState extends State<ChatListScreen>
 
   // ===== ELIMINAR CHAT (solo para este usuario) =====
   final Set<String> _chatsGestionandoBorrado = {};
+  final Set<String> _papelerasResaltadas = {};
+
+  Future<void> _tocarPapelera(
+    String conversacionId,
+    String nombreUsuario,
+  ) async {
+    if (_chatsGestionandoBorrado.contains(conversacionId) ||
+        _papelerasResaltadas.contains(conversacionId)) {
+      return;
+    }
+
+    setState(() {
+      _papelerasResaltadas.add(conversacionId);
+    });
+
+    await Future<void>.delayed(const Duration(milliseconds: 90));
+    if (!mounted) return;
+
+    setState(() {
+      _papelerasResaltadas.remove(conversacionId);
+    });
+
+    await _eliminarChat(conversacionId, nombreUsuario);
+  }
 
   Future<void> _eliminarChat(String conversacionId, String nombreUsuario) async {
-    if (!_chatsGestionandoBorrado.add(conversacionId)) return;
+    if (_chatsGestionandoBorrado.contains(conversacionId)) return;
+
+    setState(() {
+      _chatsGestionandoBorrado.add(conversacionId);
+    });
 
     try {
       final puedeBorrar = await _resolverEncuentroParaBorrar(conversacionId);
@@ -663,7 +703,11 @@ class _ChatListScreenState extends State<ChatListScreen>
         await _confirmarEliminarChat(conversacionId, nombreUsuario);
       }
     } finally {
-      _chatsGestionandoBorrado.remove(conversacionId);
+      if (mounted) {
+        setState(() {
+          _chatsGestionandoBorrado.remove(conversacionId);
+        });
+      }
     }
   }
 
@@ -705,32 +749,61 @@ class _ChatListScreenState extends State<ChatListScreen>
     const espera = Duration(seconds: 12);
 
     try {
-      final token = await FirebaseAuth.instance.currentUser?.getIdToken();
-      if (!mounted || token == null) return false;
+      final user = FirebaseAuth.instance.currentUser;
+      if (user == null) return false;
 
-      final headers = {'Authorization': 'Bearer $token'};
-      final consulta = await http
-          .get(
-            Uri.parse(
-              '$base/api/encuentro/agendado/$conversacionId?para_borrar=1',
-            ),
-            headers: headers,
-          )
-          .timeout(espera);
+      final clave = '${user.uid}:$conversacionId';
+      final cache = _cacheEncuentrosParaBorrar[clave];
+      final Map<String, dynamic>? encuentro;
 
-      if (!mounted) return false;
-      if (consulta.statusCode != 200) {
-        throw Exception('HTTP ${consulta.statusCode}');
+      if (cache != null &&
+          DateTime.now().difference(cache.consultado) < _duracionCacheEncuentro) {
+        encuentro = cache.encuentro;
+      } else {
+        final token = await user.getIdToken();
+        if (!mounted || token == null) return false;
+
+        final consulta = await http
+            .get(
+              Uri.parse(
+                '$base/api/encuentro/agendado/$conversacionId?para_borrar=1',
+              ),
+              headers: {'Authorization': 'Bearer $token'},
+            )
+            .timeout(espera);
+
+        if (!mounted || FirebaseAuth.instance.currentUser?.uid != user.uid) {
+          return false;
+        }
+        if (consulta.statusCode != 200) {
+          throw Exception('HTTP ${consulta.statusCode}');
+        }
+
+        final datos = jsonDecode(consulta.body) as Map<String, dynamic>;
+        encuentro = datos['encuentro'] as Map<String, dynamic>?;
+        _cacheEncuentrosParaBorrar[clave] = (
+          consultado: DateTime.now(),
+          encuentro: encuentro,
+        );
       }
 
-      final datos = jsonDecode(consulta.body) as Map<String, dynamic>;
-      final encuentro = datos['encuentro'] as Map<String, dynamic>?;
       if (encuentro == null) return true;
 
       final aceptaCancelar = await _mostrarAvisoEncuentroAlBorrar(
         dentroDeUnaHora: encuentro['borrado_dentro_de_una_hora'] != false,
       );
       if (!mounted || aceptaCancelar != true) return false;
+      if (FirebaseAuth.instance.currentUser?.uid != user.uid) return false;
+
+      final token = await user.getIdToken();
+      if (!mounted ||
+          token == null ||
+          FirebaseAuth.instance.currentUser?.uid != user.uid) {
+        return false;
+      }
+
+      final headers = {'Authorization': 'Bearer $token'};
+      _cacheEncuentrosParaBorrar.remove(clave);
 
       final respuesta = await http
           .post(
@@ -828,6 +901,7 @@ class _ChatListScreenState extends State<ChatListScreen>
 
         print('>>> 🗑️🗑️🗑️ STATUS: ${response.statusCode}');
         print('>>> 🗑️🗑️🗑️ BODY: ${response.body}');
+        _cacheEncuentrosParaBorrar.remove('${user.uid}:$conversacionId');
 
         if (!mounted) return;
         if (response.statusCode == 409) {
@@ -1523,23 +1597,34 @@ class _ChatListScreenState extends State<ChatListScreen>
                       const SizedBox(width: 6),
                       GestureDetector(
                         behavior: HitTestBehavior.opaque,
-                        onTap: () {
-                          print('>>> 🗑️🗑️🗑️ BOTÓN BASURA TOCADO');
-                          _eliminarChat(conversacionId, otroUsuario);
-                        },
-                        child: Container(
-                          padding: const EdgeInsets.all(6),
-                          decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: 0.08),
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(
-                              color: Colors.white.withValues(alpha: 0.15),
+                        onTap: () => _tocarPapelera(conversacionId, otroUsuario),
+                        child: AnimatedScale(
+                          duration: const Duration(milliseconds: 45),
+                          curve: Curves.easeOut,
+                          scale: _papelerasResaltadas.contains(conversacionId)
+                              ? 0.88
+                              : 1.0,
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 45),
+                            padding: const EdgeInsets.all(6),
+                            decoration: BoxDecoration(
+                              color: _papelerasResaltadas.contains(conversacionId)
+                                  ? const Color(0xFF991B1B)
+                                  : Colors.white.withValues(alpha: 0.08),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                color: _papelerasResaltadas.contains(conversacionId)
+                                    ? const Color(0xFFFFA5A5)
+                                    : Colors.white.withValues(alpha: 0.15),
+                              ),
                             ),
-                          ),
-                          child: const Icon(
-                            Icons.delete_outline,
-                            color: Color(0xFFEF4444),
-                            size: 22,
+                            child: Icon(
+                              Icons.delete_outline,
+                              color: _papelerasResaltadas.contains(conversacionId)
+                                  ? Colors.white
+                                  : const Color(0xFFEF4444),
+                              size: 22,
+                            ),
                           ),
                         ),
                       ),

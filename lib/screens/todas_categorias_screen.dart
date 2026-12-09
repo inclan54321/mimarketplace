@@ -9,6 +9,7 @@ class TodasCategoriasScreen extends StatefulWidget {
 
   // Misma lista de categorías que el home
   static const List<String> categorias = [
+    'Servicios',
     'Electrónicos',
     'Deportes',
     'Hogar',
@@ -27,6 +28,7 @@ class TodasCategoriasScreen extends StatefulWidget {
 
   // Mismos íconos que el home
   static const Map<String, IconData> iconos = {
+    'Servicios': Icons.handyman_outlined,
     'Electrónicos': Icons.memory,
     'Deportes': Icons.directions_run,
     'Hogar': Icons.home,
@@ -45,6 +47,7 @@ class TodasCategoriasScreen extends StatefulWidget {
 
   // Misma paleta que el home
   static const List<Color> coloresAtardecer = [
+    Color(0xFF2563EB), // Servicios
     Color(0xFF06B6D4), // Electrónicos
     Color(0xFF22C55E), // Deportes
     Color(0xFFF97316), // Hogar
@@ -77,6 +80,7 @@ class _TodasCategoriasScreenState extends State<TodasCategoriasScreen> {
 
   String _traducirCategoria(String categoria, AppLocalizations l10n) {
     switch (categoria) {
+      case 'Servicios': return l10n.catServicios;
       case 'Electrónicos': return l10n.catElectronicos;
       case 'Deportes': return l10n.catDeportes;
       case 'Hogar': return l10n.catHogar;
@@ -99,8 +103,13 @@ class _TodasCategoriasScreenState extends State<TodasCategoriasScreen> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     // 🔥 Filtrar categorías según lo que el usuario escribió
+    final filtro = _filtro.toLowerCase();
     final List<String> categoriasFiltradas = TodasCategoriasScreen.categorias
-        .where((c) => c.toLowerCase().contains(_filtro.toLowerCase()))
+        .where((categoria) =>
+            categoria.toLowerCase().contains(filtro) ||
+            _traducirCategoria(categoria, l10n)
+                .toLowerCase()
+                .contains(filtro))
         .toList();
 
     return Scaffold(

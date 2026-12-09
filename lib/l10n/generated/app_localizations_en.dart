@@ -509,6 +509,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get catFiguras => 'Figures';
 
   @override
+  String get catServicios => 'Services';
+
+  @override
+  String get subServicios => 'Home, beauty, lessons and more';
+
+  @override
   String get catAutomoviles => 'Cars';
 
   @override
@@ -727,6 +733,10 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get productoNoDisponible => 'Product unavailable';
+
+  @override
+  String get productoErrorComprobarDisponibilidad =>
+      'Couldn\'t check availability. Try again.';
 
   @override
   String errorCompra(String detalle) {

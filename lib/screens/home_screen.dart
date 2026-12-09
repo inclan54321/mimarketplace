@@ -47,6 +47,29 @@ class _HomeScreenState extends State<HomeScreen>
   List<Producto> _resultadosSemanticos = [];
   List<String> _bloqueados = [];
   List<Producto> _productosDestacados = []; // 🔥 NUEVA VARIABLE
+  StreamSubscription<int>? _suscripcionProductosNoDisponibles;
+
+  Future<void> _quitarDestacadoNoDisponible(int id) async {
+    if (!mounted ||
+        !_productosDestacados.any((producto) => producto.id == id)) {
+      return;
+    }
+
+    final clave = _claveCacheDestacados;
+    setState(() {
+      _productosDestacados = _productosDestacados
+          .where((producto) => producto.id != id)
+          .toList();
+    });
+
+    final prefs = await SharedPreferences.getInstance();
+    if (!mounted || clave != _claveCacheDestacados) return;
+
+    await prefs.setString(
+      clave,
+      jsonEncode(_productosDestacados.map((p) => p.toJson()).toList()),
+    );
+  }
   String _codigoPais = 'CR'; // 🌍 país del usuario (según su IP al registrarse)
   
   // 🔥 NUEVO: FAVORITOS VISUALES (solo en memoria)
@@ -60,6 +83,7 @@ final TextEditingController _busquedaController = TextEditingController();
   double? _filtroPrecioMax;
   bool _filtrosActivos = false;
   final List<String> categorias = [
+    'Servicios',
     'Electrónicos',
     'Deportes',
     'Hogar',
@@ -107,6 +131,10 @@ final TextEditingController _busquedaController = TextEditingController();
     });
     _cargarPais();
     _cargarBloqueados();
+    _suscripcionProductosNoDisponibles =
+        DetalleProductoScreen.productosNoDisponibles.listen((id) {
+      unawaited(_quitarDestacadoNoDisponible(id));
+    });
     _cargarDestacadosDeCache(); // 🔥 mostrar lo guardado al instante
     _cargarProductosDestacados(); // 🔥 NUEVO
     _cargarFavoritos(); // 🔥 NUEVO
@@ -1645,17 +1673,26 @@ Future<void> _cargarProductosDestacados() async {
                                   itemBuilder: (context, index) {
                                     final producto = filtrados[index];
                           return GestureDetector(
-                            onTap: () async {
-                              await Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (context) => DetalleProductoScreen(
-                                    producto: producto,
-                                    onBloqueoCambiado: _cargarBloqueados,
-                                  ),
-                                ),
-                              );
-                            },
+                            onTap: () => DetalleProductoScreen.abrirVerificado(
+                              context,
+                              producto: producto,
+                              onBloqueoCambiado: _cargarBloqueados,
+                              onNoDisponible: () {
+                                if (!mounted) return;
+                                setState(() {
+                                  _productosDestacados = _productosDestacados
+                                      .where((p) => p.id != producto.id)
+                                      .toList();
+                                  _resultadosTextuales = _resultadosTextuales
+                                      .where((p) => p.id != producto.id)
+                                      .toList();
+                                  _resultadosSemanticos = _resultadosSemanticos
+                                      .where((p) => p.id != producto.id)
+                                      .toList();
+                                  _combinarResultadosBusqueda();
+                                });
+                              },
+                            ),
                             child: Container(
                               decoration: BoxDecoration(
                                 color: Colors.white,
@@ -2112,6 +2149,7 @@ memCacheWidth: 768,
 
    String _traducirCategoria(String categoria, AppLocalizations l10n) {
     switch (categoria) {
+      case 'Servicios': return l10n.catServicios;
       case 'Electrónicos': return l10n.catElectronicos;
       case 'Deportes': return l10n.catDeportes;
       case 'Hogar': return l10n.catHogar;
@@ -2133,6 +2171,7 @@ memCacheWidth: 768,
   Widget _buildCategoryCard(String categoria) {
     final l10n = AppLocalizations.of(context)!;
     final Map<String, IconData> iconos = {
+      'Servicios': Icons.handyman_outlined,
       'Electrónicos': Icons.memory,
       'Deportes': Icons.directions_run,
       'Hogar': Icons.home,
@@ -2151,6 +2190,7 @@ memCacheWidth: 768,
 
     // 🔥 PALETA FLAT (mapeada al orden de categorías)
     final List<Color> coloresAtardecer = [
+      const Color(0xFF2563EB), // Servicios
       const Color(0xFF06B6D4), // Electrónicos
       const Color(0xFF22C55E), // Deportes
       const Color(0xFFF97316), // Hogar
@@ -2242,6 +2282,7 @@ memCacheWidth: 768,
 
     _versionBusqueda++;
 
+    _suscripcionProductosNoDisponibles?.cancel();
     _scrollController.dispose();
     _busquedaController.dispose();
 

@@ -6170,7 +6170,7 @@ final estaOcupada = horariosOcupados.contains(keyHora);
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Padding(
-                  padding: const EdgeInsets.only(top: 12), // 👈 BAJA "universidad..."
+                  padding: const EdgeInsets.only(top: 3), // 👈 BAJA "universidad..."
                   child: Text(
                     (() {
                       final nombre = (propuesta['lugar_nombre'] ?? '').toString().trim();
@@ -6200,7 +6200,7 @@ final estaOcupada = horariosOcupados.contains(keyHora);
             ),
             // 🔥 ESTADO EN ESQUINA SUPERIOR DERECHA
             Positioned(
-              top: -25, // 👈 BAJA más la etiqueta
+              top: -30, // 👈 BAJA más la etiqueta
               right: 10,
               child: Text(
                 estado == 'rechazada'
