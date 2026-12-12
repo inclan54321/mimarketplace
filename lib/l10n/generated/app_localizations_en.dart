@@ -247,6 +247,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get miPortafolio => 'My Portfolio';
 
   @override
+  String get chatProfilePhotoRequired => 'Add a profile photo to start a chat.';
+
+  @override
   String get debesIniciarSesion => 'You must log in';
 
   @override

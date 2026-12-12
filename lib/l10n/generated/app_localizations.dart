@@ -542,6 +542,12 @@ abstract class AppLocalizations {
   /// **'Mi Portafolio'**
   String get miPortafolio;
 
+  /// No description provided for @chatProfilePhotoRequired.
+  ///
+  /// In es, this message translates to:
+  /// **'Agregá una foto en tu perfil para iniciar un chat.'**
+  String get chatProfilePhotoRequired;
+
   /// No description provided for @debesIniciarSesion.
   ///
   /// In es, this message translates to:

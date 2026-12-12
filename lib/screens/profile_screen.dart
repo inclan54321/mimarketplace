@@ -326,7 +326,15 @@ Future<void> _cargarMasVistos() async {
         }
 
         final prefs = await SharedPreferences.getInstance();
+        final uidFoto = request.fields['uid']!;
         await prefs.setString('foto_perfil', nuevaUrl);
+        await prefs.setString('foto_perfil_$uidFoto', nuevaUrl);
+        await prefs.setBool(
+          'chat_tiene_foto_$uidFoto',
+          nuevaUrl.trim().isNotEmpty,
+        );
+
+        if (!mounted) return;
         setState(() {
           _fotoPerfilUrl = nuevaUrl;
           _subiendoFoto = false;
@@ -788,29 +796,44 @@ Future<void> _cargarFotoPerfil() async {
   if (user == null) return;
 
   final prefs = await SharedPreferences.getInstance();
-  final cachedFoto = prefs.getString('foto_perfil');
-  
-  if (cachedFoto != null && cachedFoto.isNotEmpty) {
-    setState(() {
-      _fotoPerfilUrl = cachedFoto;
-    });
+  final claveFoto = 'foto_perfil_${user.uid}';
+  final claveChat = 'chat_tiene_foto_${user.uid}';
+  final cachedFoto = prefs.getString(claveFoto);
+
+  if (cachedFoto != null &&
+      cachedFoto.isNotEmpty &&
+      prefs.getBool(claveChat) != false) {
+    if (mounted && FirebaseAuth.instance.currentUser?.uid == user.uid) {
+      setState(() => _fotoPerfilUrl = cachedFoto);
+    }
     return;
   }
 
   try {
+    final token = await user.getIdToken();
+    if (token == null) return;
+
     final response = await http.get(
       Uri.parse('https://mimarketplace-production.up.railway.app/api/perfil/foto/${user.uid}'),
+      headers: {'Authorization': 'Bearer $token'},
     );
-    if (response.statusCode == 200) {
-      final data = jsonDecode(response.body);
-      if (data['foto_perfil'] != null && data['foto_perfil'].isNotEmpty) {
-        await prefs.setString('foto_perfil', data['foto_perfil']);
-        setState(() {
-          _fotoPerfilUrl = data['foto_perfil'];
-        });
-      }
+    if (response.statusCode != 200 ||
+        !mounted ||
+        FirebaseAuth.instance.currentUser?.uid != user.uid) {
+      return;
     }
-  } catch (e) {}
+
+    final data = jsonDecode(response.body);
+    final foto = data['foto_perfil']?.toString().trim() ?? '';
+    await prefs.setString(claveFoto, foto);
+    await prefs.setBool(claveChat, foto.isNotEmpty);
+
+    if (mounted && FirebaseAuth.instance.currentUser?.uid == user.uid) {
+      setState(() => _fotoPerfilUrl = foto);
+    }
+  } catch (e) {
+    debugPrint('Error al cargar la foto de perfil: $e');
+  }
 }
 
 Future<void> _precargarImagenPerfil() async {

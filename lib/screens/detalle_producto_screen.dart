@@ -153,10 +153,14 @@ class _DetalleProductoScreenState extends State<DetalleProductoScreen> {
     if (vendedorId.isEmpty) return;
 
     try {
+      final token = await FirebaseAuth.instance.currentUser?.getIdToken();
+      if (token == null) return;
+
       final response = await http.get(
         Uri.parse(
           'https://mimarketplace-production.up.railway.app/api/perfil/foto/$vendedorId',
         ),
+        headers: {'Authorization': 'Bearer $token'},
       );
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
@@ -1501,8 +1505,32 @@ Future<void> _enviarDenuncia(String motivo) async {
                               return;
                             }
                           }
-                          print('>>> No existe conversación, creando nueva...');
-                          final idTokenConv = await FirebaseAuth.instance.currentUser?.getIdToken();
+                          final prefsChat = await SharedPreferences.getInstance();
+                          if (!mounted ||
+                              FirebaseAuth.instance.currentUser?.uid != user.uid) {
+                            return;
+                          }
+
+                          final claveFotoChat = 'chat_tiene_foto_${user.uid}';
+
+                          void avisarFotoRequerida() {
+                            if (!mounted) return;
+
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  AppLocalizations.of(context)!.chatProfilePhotoRequired,
+                                ),
+                              ),
+                            );
+                          }
+
+                          if (prefsChat.getBool(claveFotoChat) == false) {
+                            avisarFotoRequerida();
+                            return;
+                          }
+
+                          final idTokenConv = await user.getIdToken();
                           final response = await http.post(
                             Uri.parse('https://mimarketplace-production.up.railway.app/api/conversaciones'),
                             headers: {
@@ -1521,6 +1549,13 @@ Future<void> _enviarDenuncia(String motivo) async {
                           print('>>> 6. RESPONSE BODY: ${response.body}');
                           if (response.statusCode == 201) {
                             final data = jsonDecode(response.body);
+                            if (data['tiene_foto_perfil'] == true) {
+                              await prefsChat.setBool(claveFotoChat, true);
+                            }
+                            if (!mounted ||
+                                FirebaseAuth.instance.currentUser?.uid != user.uid) {
+                              return;
+                            }
                             print('>>> 7. CONVERSACIÓN CREADA ID: ${data['id']}');
                             print('>>> 8. producto_imagen guardado: ${data['producto_imagen']}');
                             Navigator.push(
@@ -1544,6 +1579,16 @@ Future<void> _enviarDenuncia(String motivo) async {
                               ),
                             );
                           } else {
+                            if (response.statusCode == 403) {
+                              final datos = jsonDecode(response.body);
+                              if (datos is Map &&
+                                  datos['codigo'] == 'FOTO_PERFIL_REQUERIDA') {
+                                await prefsChat.setBool(claveFotoChat, false);
+                                avisarFotoRequerida();
+                                return;
+                              }
+                            }
+
                             print('>>> 9. ERROR: Status code ${response.statusCode}');
                             throw Exception('Error al crear conversación');
                           }

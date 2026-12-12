@@ -248,6 +248,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get miPortafolio => 'Mi Portafolio';
 
   @override
+  String get chatProfilePhotoRequired =>
+      'Agregá una foto en tu perfil para iniciar un chat.';
+
+  @override
   String get debesIniciarSesion => 'Debes iniciar sesión';
 
   @override

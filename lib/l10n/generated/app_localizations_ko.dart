@@ -244,6 +244,10 @@ class AppLocalizationsKo extends AppLocalizations {
   String get miPortafolio => '내 포트폴리오';
 
   @override
+  String get chatProfilePhotoRequired =>
+      'Agregá una foto en tu perfil para iniciar un chat.';
+
+  @override
   String get debesIniciarSesion => '로그인해야 합니다';
 
   @override

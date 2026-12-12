@@ -1378,10 +1378,14 @@ void dispose() {
     if (uid == null) return '';
 
     try {
+      final token = await FirebaseAuth.instance.currentUser?.getIdToken();
+      if (token == null) return '';
+
       final response = await http.get(
         Uri.parse(
           'https://mimarketplace-production.up.railway.app/api/perfil/foto/$usuarioId',
         ),
+        headers: {'Authorization': 'Bearer $token'},
       ).timeout(const Duration(seconds: 10));
 
       if (!mounted ||
@@ -2551,8 +2555,12 @@ Future<void> _obtenerFotoVendedorReal() async {
       print('>>> 8. VENDEDOR ID: $vendedorId');
       
       if (vendedorId.isNotEmpty) {
+        final token = await FirebaseAuth.instance.currentUser?.getIdToken();
+        if (token == null) return;
+
         final fotoResponse = await http.get(
           Uri.parse('https://mimarketplace-production.up.railway.app/api/perfil/foto/$vendedorId'),
+          headers: {'Authorization': 'Bearer $token'},
         );
         print('>>> 9. FOTO STATUS: ${fotoResponse.statusCode}');
         if (fotoResponse.statusCode == 200) {

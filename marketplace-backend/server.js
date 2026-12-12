@@ -10281,12 +10281,33 @@ app.post('/api/conversaciones', verificarTokenFirebase, bloquearSiSuspendido, as
         }
         
         const result = await pool.query(
-            `INSERT INTO conversaciones_app (usuario1_id, usuario2_id, fecha_creacion, producto_nombre, producto_id, producto_imagen, vendedor_id) 
-             VALUES ($1, $2, NOW(), $3, $4, $5, $6) RETURNING *`,
+            `INSERT INTO conversaciones_app (
+                usuario1_id, usuario2_id, fecha_creacion,
+                producto_nombre, producto_id, producto_imagen, vendedor_id
+             )
+             SELECT $1, $2, NOW(), $3, $4, $5, $6
+             WHERE EXISTS (
+                 SELECT 1
+                 FROM usuarios
+                 WHERE uid = $1
+                   AND NULLIF(BTRIM(foto_perfil), '') IS NOT NULL
+             )
+             RETURNING *`,
             [usuario1_id, usuario2_id, producto_nombre || '', producto_id, producto_imagen || '', vendedor_id]
         );
+
+        if (result.rows.length === 0) {
+            return res.status(403).json({
+                codigo: 'FOTO_PERFIL_REQUERIDA',
+                error: 'Agregá una foto en tu perfil para iniciar un chat.',
+            });
+        }
+
         console.log('>>> 5. CONVERSACIÓN NUEVA CREADA, ID:', result.rows[0].id);
-        res.status(201).json(result.rows[0]);
+        res.status(201).json({
+            ...result.rows[0],
+            tiene_foto_perfil: true,
+        });
     } catch (error) {
         console.error('>>> 6. ERROR:', error);
         res.status(500).json({ error: error.message });
@@ -10700,7 +10721,8 @@ app.post('/api/registro/foto',
     }
 });
 
-app.get('/api/perfil/foto/:uid', async (req, res) => {
+app.get('/api/perfil/foto/:uid', verificarTokenFirebase, async (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
     try {
         const { uid } = req.params;
         const result = await pool.query('SELECT foto_perfil FROM usuarios WHERE uid = $1', [uid]);
