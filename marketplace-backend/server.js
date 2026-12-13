@@ -16276,9 +16276,22 @@ app.post('/api/escudo/activar', verificarTokenFirebase, async (req, res) => {
                     activo = true,
                     video_visto = true,
                     usuario_activo = $3,
-                    acepto = CASE WHEN escudos_conversacion.acepto = true THEN true ELSE $4 END,
+                    acepto = CASE
+                        WHEN escudos_conversacion.activo IS TRUE
+                            THEN escudos_conversacion.acepto IS TRUE OR EXCLUDED.acepto
+                        ELSE EXCLUDED.acepto
+                    END,
                     rechazo = false,
-                    fecha_respuesta = COALESCE(escudos_conversacion.fecha_respuesta, $5),
+                    modal_visto = CASE
+                        WHEN escudos_conversacion.activo IS TRUE
+                            THEN escudos_conversacion.modal_visto IS TRUE
+                        ELSE false
+                    END,
+                    fecha_respuesta = CASE
+                        WHEN escudos_conversacion.activo IS TRUE
+                            THEN COALESCE(escudos_conversacion.fecha_respuesta, EXCLUDED.fecha_respuesta)
+                        ELSE EXCLUDED.fecha_respuesta
+                    END,
                     fecha_activacion = NOW(),
                     fecha_expiracion = NOW() + INTERVAL '30 days'
                  RETURNING *`,

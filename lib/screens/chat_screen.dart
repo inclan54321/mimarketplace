@@ -482,8 +482,7 @@ class _ChatScreenState extends State<ChatScreen>
     }
 
     if (!mounted) return;
-    if (_chatDesbloqueadoPorVerificacion ||
-        _chatBloqueado ||
+    if (_chatBloqueado ||
         _escudoYoAcepte ||
         _escudoOtroRechazo ||
         _escudoActivadoPor != widget.otroUsuarioId) {
@@ -689,16 +688,20 @@ class _ChatScreenState extends State<ChatScreen>
                 !otroRechazo;
             _iaActiva = activoBackend &&
                 (yoAcepte || activadoPor == user.uid || (esRevisor && !pendienteDemo));
-            // 🔥 Si el chat se desbloqueó por verificación, apagar el escudo y la grabación
             if (_chatDesbloqueadoPorVerificacion) {
-              _iaActiva = false;
               _detenerGrabacionDeChunks();
             }
             _escudoActivadoPor = activoBackend ? activadoPor : null;
-            _escudoYoAcepte = yoAcepte;
+            _escudoYoAcepte = activoBackend && yoAcepte;
             _escudoOtroRechazo = otroRechazo;
-            _escudoConfirmado = escudoConfirmado;
-            _escudoYoViModal = yoViModal;
+            _escudoConfirmado = activoBackend && escudoConfirmado;
+            _escudoYoViModal = activoBackend && yoViModal;
+
+            if (!activoBackend) {
+              _mostrarModalEscudo = false;
+              _escudoResuelto = otroRechazo;
+              _panelAnalisisAbierto = false;
+            }
 
             // 🔥 Si el OTRO rechazó el escudo, el chat queda cerrado para AMBOS.
             if (otroRechazo) {
@@ -1806,8 +1809,7 @@ void dispose() {
 
   // 🔥 El modal se muestra mientras YO no haya respondido (aceptar/rechazar).
   // 🔥 modal_visto ya NO bloquea: se marca solo al responder (aceptar/rechazar).
-  if (!_chatDesbloqueadoPorVerificacion &&
-      !_escudoYoAcepte &&
+  if (!_escudoYoAcepte &&
       !_escudoOtroRechazo &&
       _escudoActivadoPor == widget.otroUsuarioId &&
       !_mostrarModalEscudo &&
