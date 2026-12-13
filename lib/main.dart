@@ -643,6 +643,9 @@ class _MainScreenState extends State<MainScreen>
 
     final tipo = aviso.data['tipo'];
     final esMensaje = tipo == 'texto' || tipo == 'imagen' || tipo == 'audio';
+    final nombreProducto = esMensaje
+        ? (aviso.data['nombreProducto']?.toString().trim() ?? '')
+        : '';
     final l10n = AppLocalizations.of(context)!;
     final nombreRevision = aviso.data['nombre_revision']?.toString();
     final textoRevision = nombreRevision == null
@@ -758,14 +761,33 @@ class _MainScreenState extends State<MainScreen>
                           ),
                           const SizedBox(width: 10),
                           Expanded(
-                            child: Text(
-                              texto,
-                              softWrap: true,
-                              style: const TextStyle(
-                                color: Color(0xFF161B22),
-                                fontSize: 14,
-                                fontWeight: FontWeight.w500,
-                              ),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                if (nombreProducto.isNotEmpty) ...[
+                                  Text(
+                                    nombreProducto,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: Color(0xFF161B22),
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 3),
+                                ],
+                                Text(
+                                  texto,
+                                  softWrap: true,
+                                  style: const TextStyle(
+                                    color: Color(0xFF161B22),
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                         ],

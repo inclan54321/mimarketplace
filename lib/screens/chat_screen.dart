@@ -1041,7 +1041,25 @@ class _ChatScreenState extends State<ChatScreen>
           });
         }
         if (data['estado'] == 'trato_cancelado') {
-          _cachePropuestas.clear();
+          setState(() {
+            _cachePropuestas.clear();
+            _chatBloqueado = false;
+            _usuarioConfirmoCerrarTrato = false;
+            _otroUsuarioConfirmoCerrarTrato = false;
+            _esperandoConfirmacionCerrarTrato = false;
+            _esperandoRespuestaOtro = false;
+            _mostrarBotonesCerrarTrato = false;
+            _mostrarBotonesConfirmar = false;
+            _cerrarTratoForzado = false;
+            _yoAbriCerrarTrato = false;
+            _quiereCerrarTrato = false;
+            _requiereNuevaPropuesta = false;
+            _mostrarAvisoNuevaPropuesta = false;
+            _esperaCerrarTratoCache = false;
+            _propuestaEncuentroPendiente = false;
+            _usuarioDecidioSeguirConversando = false;
+            _viendoMensajesEnTratoCerrado = false;
+          });
           unawaited(_reiniciarEscudoPorCancelacion());
         }
         if (data['estado'] == 'analisis_listo') {

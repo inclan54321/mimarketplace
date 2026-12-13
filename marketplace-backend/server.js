@@ -18454,6 +18454,22 @@ app.post('/api/conversaciones/:id/cerrar-trato', verificarTokenFirebase, async (
             }
         }
 
+        await pool.query(
+            `UPDATE mensajes_app cierre
+             SET texto = '||TRATO_CERRADO||FINALIZADO'
+             WHERE cierre.conversacion_id = $1
+               AND cierre.usuario_id = 'SYSTEM'
+               AND cierre.texto = '||TRATO_CERRADO||'
+               AND cierre.id < (
+                   SELECT MAX(cancelacion.id)
+                   FROM mensajes_app cancelacion
+                   WHERE cancelacion.conversacion_id = $1
+                     AND cancelacion.usuario_id = 'SYSTEM'
+                     AND cancelacion.texto = '||TRATO_CANCELADO||'
+               )`,
+            [id]
+        );
+
         const renovacion =
             await iniciarRenovacionEncuentro(id, usuario_id);
 
@@ -19412,6 +19428,15 @@ app.post('/api/encuentro/cancelar/:id', verificarTokenFirebase, async (req, res)
             `DELETE FROM mensajes_app 
              WHERE conversacion_id = $1 
                AND texto LIKE '||CERRAR_TRATO||%'`,
+            [enc.conversacion_id]
+        );
+
+        await cliente.query(
+            `UPDATE mensajes_app
+             SET texto = '||TRATO_CERRADO||FINALIZADO'
+             WHERE conversacion_id = $1
+               AND usuario_id = 'SYSTEM'
+               AND texto = '||TRATO_CERRADO||'`,
             [enc.conversacion_id]
         );
 
