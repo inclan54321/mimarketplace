@@ -6447,7 +6447,7 @@ cron.schedule('* * * * *', async () => {
             ),
             liberados AS (
                 UPDATE conversaciones_app c
-                SET chat_bloqueado = FALSE
+                SET chat_bloqueado = FALSE, quiere_cerrar_trato = FALSE
                 FROM candidatos e
                 WHERE c.id = e.conversacion_id
                   AND c.chat_bloqueado = TRUE
@@ -6461,6 +6461,30 @@ cron.schedule('* * * * *', async () => {
                 SET activo = FALSE
                 FROM liberados l
                 WHERE s.conversacion_id = l.conversacion_id
+            ),
+            propuestas_anuladas AS (
+                UPDATE propuestas_encuentro p
+                SET estado = 'rechazada', fecha_actualizacion = NOW()
+                FROM liberados l
+                JOIN encuentros_agendados enc ON enc.id = l.id
+                WHERE p.conversacion_id = l.conversacion_id
+                  AND p.fecha_encuentro = enc.fecha_encuentro
+                  AND p.estado IN ('aceptada', 'confirmada')
+            ),
+            confirmaciones_reiniciadas AS (
+                DELETE FROM mensajes_app m
+                USING liberados l
+                WHERE m.conversacion_id = l.conversacion_id
+                  AND m.usuario_id IN (l.usuario1_id, l.usuario2_id)
+                  AND m.texto = '||CERRAR_TRATO||' || m.usuario_id
+            ),
+            cierre_archivado AS (
+                UPDATE mensajes_app m
+                SET texto = '||TRATO_CERRADO||FINALIZADO'
+                FROM liberados l
+                WHERE m.conversacion_id = l.conversacion_id
+                  AND m.usuario_id = 'SYSTEM'
+                  AND m.texto = '||TRATO_CERRADO||'
             ),
             llamadas AS (
                 UPDATE llamadas_verificacion_pendientes p
@@ -20950,7 +20974,7 @@ app.post('/api/encuentro/:id/confirmar-identidad', verificarTokenFirebase, async
             const desbloqueo = await pool.query(
                 `WITH liberada AS (
                      UPDATE conversaciones_app c
-                     SET chat_bloqueado = FALSE
+                     SET chat_bloqueado = FALSE, quiere_cerrar_trato = FALSE
                      FROM encuentros_agendados enc
                      WHERE enc.id = $1
                        AND c.id = enc.conversacion_id
@@ -20972,6 +20996,30 @@ app.post('/api/encuentro/:id/confirmar-identidad', verificarTokenFirebase, async
                      SET activo = FALSE
                      FROM liberada l
                      WHERE s.conversacion_id = l.conversacion_id
+                 ),
+                 propuestas_anuladas AS (
+                     UPDATE propuestas_encuentro p
+                     SET estado = 'rechazada', fecha_actualizacion = NOW()
+                     FROM liberada l
+                     JOIN encuentros_agendados enc ON enc.id = l.encuentro_id
+                     WHERE p.conversacion_id = l.conversacion_id
+                       AND p.fecha_encuentro = enc.fecha_encuentro
+                       AND p.estado IN ('aceptada', 'confirmada')
+                 ),
+                 confirmaciones_reiniciadas AS (
+                     DELETE FROM mensajes_app m
+                     USING liberada l
+                     WHERE m.conversacion_id = l.conversacion_id
+                       AND m.usuario_id IN (l.usuario1_id, l.usuario2_id)
+                       AND m.texto = '||CERRAR_TRATO||' || m.usuario_id
+                 ),
+                 cierre_archivado AS (
+                     UPDATE mensajes_app m
+                     SET texto = '||TRATO_CERRADO||FINALIZADO'
+                     FROM liberada l
+                     WHERE m.conversacion_id = l.conversacion_id
+                       AND m.usuario_id = 'SYSTEM'
+                       AND m.texto = '||TRATO_CERRADO||'
                  ),
                  avisos AS (
                      INSERT INTO alertas

@@ -6666,15 +6666,23 @@ final estaOcupada = horariosOcupados.contains(keyHora);
       }
     }
 
-    await Future.wait(ids.map((id) {
-      final pendiente =
-          (_cachePropuestas[id]?['estado'] ?? 'pendiente') ==
-              'pendiente';
+    await Future.wait(ids.map((id) async {
+      final estadoAnterior = _cachePropuestas[id]?['estado'];
+      final puedeCambiar = estadoAnterior == null ||
+          estadoAnterior == 'pendiente' ||
+          estadoAnterior == 'aceptada' ||
+          estadoAnterior == 'confirmada';
 
-      return _obtenerPropuesta(
+      final propuesta = await _obtenerPropuesta(
         id,
-        forzar: actualizarPendientes && pendiente,
+        forzar: actualizarPendientes && puedeCambiar,
       );
+
+      if (mounted &&
+          propuesta != null &&
+          propuesta['estado'] != estadoAnterior) {
+        setState(() {});
+      }
     }));
   }
 
