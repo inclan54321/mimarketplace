@@ -10172,6 +10172,16 @@ app.get('/api/conversaciones/:usuario_id', verificarTokenFirebase, async (req, r
                WHEN c.usuario1_id = $1 THEN c.fijada_usuario1
                ELSE c.fijada_usuario2
              END AS mi_fijada,
+             (
+                 (NULLIF(c.producto_id::text, '0') IS NOT NULL AND p.id IS NULL)
+                 OR EXISTS (
+                     SELECT 1
+                     FROM mensajes_app m
+                     WHERE m.conversacion_id = c.id
+                       AND m.usuario_id = 'SYSTEM'
+                       AND m.texto = $2
+                 )
+             ) AS producto_eliminado,
              u1.nombre AS nombre1,
              u2.nombre AS nombre2,
              u1.foto_perfil AS foto_perfil1,
@@ -10273,7 +10283,7 @@ app.get('/api/conversaciones/:usuario_id', verificarTokenFirebase, async (req, r
                      co.fecha_ocultado
                    ) <= co.fecha_ocultado
                )`,
-            [usuario_id]
+            [usuario_id, MENSAJE_PRODUCTO_ELIMINADO]
         );
         console.log('Conversaciones encontradas:', result.rows.length);
 
@@ -12210,6 +12220,42 @@ app.delete('/api/productos/:id', verificarTokenFirebase, async (req, res) => {
             global.broadcast(aviso.conversacion_id, {
                 tipo: 'estado_cambio',
                 estado: 'producto_eliminado',
+            });
+        }
+
+        if (avisos.rows.length > 0) {
+            void (async () => {
+                const destinatarios = await pool.query(
+                    `SELECT DISTINCT BTRIM(u.fcm_token) AS token
+                     FROM conversaciones_app c
+                     JOIN usuarios u ON u.uid IN (c.usuario1_id, c.usuario2_id)
+                     WHERE c.id = ANY($1)
+                       AND NULLIF(BTRIM(u.fcm_token), '') IS NOT NULL`,
+                    [avisos.rows.map(aviso => aviso.conversacion_id)]
+                );
+
+                const tokens = destinatarios.rows.map(fila => fila.token);
+                const { getMessaging } = require('firebase-admin/messaging');
+
+                for (let i = 0; i < tokens.length; i += 100) {
+                    const resultado = await getMessaging().sendEachForMulticast({
+                        tokens: tokens.slice(i, i + 100),
+                        data: {
+                            tipo: 'producto_eliminado_bandeja',
+                            producto_id: String(id),
+                        },
+                        android: { priority: 'high' },
+                    });
+
+                    if (resultado.failureCount > 0) {
+                        console.warn(
+                            'Avisos de producto eliminado no enviados:',
+                            resultado.failureCount
+                        );
+                    }
+                }
+            })().catch(error => {
+                console.error('Error al avisar a la bandeja:', error.message);
             });
         }
 

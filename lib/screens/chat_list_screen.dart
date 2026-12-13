@@ -43,8 +43,19 @@ class _ChatListScreenState extends State<ChatListScreen>
 
     WidgetsBinding.instance.addObserver(this);
     _avisosDeChat = FirebaseMessaging.onMessage.listen((mensaje) {
-      final conversacionId = mensaje.data['conversacionId'];
       final tipo = mensaje.data['tipo'];
+
+      if (tipo == 'producto_eliminado_bandeja') {
+        final productoId = mensaje.data['producto_id']?.toString() ?? '';
+        if (mounted &&
+            productoId.isNotEmpty &&
+            !_productosEliminadosEnVivo.contains(productoId)) {
+          setState(() => _productosEliminadosEnVivo.add(productoId));
+        }
+        return;
+      }
+
+      final conversacionId = mensaje.data['conversacionId'];
       if (conversacionId == null ||
           (tipo != 'texto' && tipo != 'imagen' && tipo != 'chat_desbloqueado')) {
         return;
@@ -57,6 +68,7 @@ class _ChatListScreenState extends State<ChatListScreen>
   bool _pestanaChatsActiva = false;
   bool _visibilidadChatsInicializada = false;
   StreamSubscription<RemoteMessage>? _avisosDeChat;
+  final Set<String> _productosEliminadosEnVivo = <String>{};
 
   void _programarActualizacionBandeja() {
     if (!mounted || !_pestanaChatsActiva) return;
@@ -1359,6 +1371,26 @@ class _ChatListScreenState extends State<ChatListScreen>
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  if (chat['producto_eliminado'] == true ||
+                      _productosEliminadosEnVivo.contains(
+                        chat['producto_id']?.toString(),
+                      ))
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 8, left: 4),
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: Colors.red.shade700,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: const Text(
+                        'Eliminado',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 10,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
                   // 🔥 AVISO DE ENCUENTRO PENDIENTE TIENE PRIORIDAD
                   if (hayEncuentroPendiente || hayMensajesNuevos || esArticuloVendido)
                     Padding(

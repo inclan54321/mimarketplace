@@ -793,6 +793,8 @@ class _MainScreenState extends State<MainScreen>
   void _escucharNotificaciones() {
     _suscripcionAvisosEnPantalla =
         FirebaseMessaging.onMessage.listen((RemoteMessage message) async {
+      if (message.data['tipo'] == 'producto_eliminado_bandeja') return;
+
       print('>>> 📨 Notificación en primer plano: ${message.notification?.title}');
 
       // 🔥 Si es una llamada de verificación, mostrar CallKit
