@@ -5,6 +5,7 @@ import '../models/producto.dart';
 import 'package:http/http.dart' as http;
 import 'dart:convert';
 import 'dart:async';
+import 'package:web_socket_channel/web_socket_channel.dart';
 import 'chat_screen.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:share_plus/share_plus.dart';
@@ -180,6 +181,7 @@ class _DetalleProductoScreenState extends State<DetalleProductoScreen> {
     super.initState();
     _producto = widget.producto;
     _fotoVendedorLocal = widget.producto.vendedorFoto ?? '';
+    unawaited(_conectarEdicionProducto());
     if (!widget.productoYaValidado) {
       _recargarProductoFresco();
     }
@@ -230,7 +232,120 @@ class _DetalleProductoScreenState extends State<DetalleProductoScreen> {
     }
   }
 
-  Future<void> _recargarProductoFresco() async {
+  WebSocketChannel? _canalEdicionProducto;
+  StreamSubscription<dynamic>? _eventosEdicionProducto;
+  Timer? _reintentoEdicionProducto;
+  Future<void>? _recargaProductoEnCurso;
+  bool _hayRecargaProductoPendiente = false;
+  bool _avisarEdicionProducto = false;
+
+  Future<void> _conectarEdicionProducto() async {
+    final cuenta = FirebaseAuth.instance.currentUser;
+    if (!mounted || cuenta == null || _canalEdicionProducto != null) return;
+
+    final productoId = _producto.id.toString();
+    final canal = WebSocketChannel.connect(Uri(
+      scheme: 'wss',
+      host: 'mimarketplace-production.up.railway.app',
+      path: '/ws/chat',
+      queryParameters: {'producto_id': productoId},
+    ));
+    _canalEdicionProducto = canal;
+
+    void reconectar() {
+      if (!mounted || !identical(_canalEdicionProducto, canal)) return;
+      final codigo = canal.closeCode;
+      _cerrarEdicionProducto();
+      if (codigo != 1008) {
+        _reintentoEdicionProducto = Timer(
+          const Duration(seconds: 5),
+          _conectarEdicionProducto,
+        );
+      }
+    }
+
+    _eventosEdicionProducto = canal.stream.listen((dato) {
+      if (!mounted || _producto.id.toString() != productoId || dato is! String) return;
+
+      try {
+        final evento = jsonDecode(dato);
+        if (evento is! Map || evento['producto_id'] != productoId) return;
+
+        if (evento['tipo'] == 'producto_suscrito') {
+          unawaited(_recargarProductoFresco());
+        } else if (evento['tipo'] == 'producto_editado') {
+          _avisarEdicionProducto = true;
+          unawaited(_recargarProductoFresco());
+        }
+      } catch (error) {
+        debugPrint('Error leyendo evento de producto: $error');
+      }
+    }, onError: (Object _) => reconectar(), onDone: reconectar);
+
+    try {
+      final resultados = await Future.wait<Object?>([
+        cuenta.getIdToken(),
+        canal.ready.timeout(const Duration(seconds: 10)).then((_) => null),
+      ]);
+      final token = resultados.first as String?;
+
+      if (!mounted || !identical(_canalEdicionProducto, canal)) return;
+      if (token == null || FirebaseAuth.instance.currentUser?.uid != cuenta.uid) {
+        _cerrarEdicionProducto();
+        return;
+      }
+
+      canal.sink.add(jsonEncode({'tipo': 'autenticacion', 'token': token}));
+    } catch (_) {
+      reconectar();
+    }
+  }
+
+  void _cerrarEdicionProducto() {
+    _reintentoEdicionProducto?.cancel();
+    _reintentoEdicionProducto = null;
+    final canal = _canalEdicionProducto;
+    _canalEdicionProducto = null;
+
+    unawaited(_eventosEdicionProducto?.cancel());
+    _eventosEdicionProducto = null;
+
+    if (canal != null) {
+      unawaited(canal.sink.close().then<void>((_) {}, onError: (Object _) {}));
+    }
+  }
+
+  Future<void> _recargarProductoFresco() {
+    _hayRecargaProductoPendiente = true;
+    return _recargaProductoEnCurso ??= _procesarRecargasDeProducto();
+  }
+
+  Future<void> _procesarRecargasDeProducto() async {
+    try {
+      while (mounted && _hayRecargaProductoPendiente) {
+        _hayRecargaProductoPendiente = false;
+        final avisar = _avisarEdicionProducto;
+        _avisarEdicionProducto = false;
+        final anterior = _producto;
+
+        await _consultarProductoFresco();
+
+        if (mounted && avisar && !identical(anterior, _producto) &&
+            ModalRoute.of(context)?.isCurrent == true) {
+          final mensaje = anterior.precio != _producto.precio
+              ? 'El precio cambió de ₡${anterior.precio} a ₡${_producto.precio}.'
+              : 'El vendedor actualizó esta publicación.';
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(mensaje)),
+          );
+        }
+      }
+    } finally {
+      _recargaProductoEnCurso = null;
+    }
+  }
+
+  Future<void> _consultarProductoFresco() async {
     print('>>> RECARGANDO PRODUCTO FRESCO - id: ${_producto.id}');
     try {
       final r = await http.get(
@@ -282,6 +397,7 @@ class _DetalleProductoScreenState extends State<DetalleProductoScreen> {
 
   @override
   void dispose() {
+    _cerrarEdicionProducto();
     _autoScrollTimer?.cancel();
     _audioPlayer.stop();
     _audioPlayer.dispose();

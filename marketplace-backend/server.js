@@ -126,7 +126,12 @@ if (process.env.REDIS_URL) {
             if (channel !== 'ws:eventos') return;
 
             try {
-                const { conversacion_id, payload } = JSON.parse(message);
+                const { conversacion_id, producto_id, payload } = JSON.parse(message);
+                if (producto_id != null) {
+                    entregarEdicionProducto(String(producto_id));
+                    return;
+                }
+
                 const conversacionId = String(conversacion_id ?? '');
 
                 if (!/^[1-9]\d*$/.test(conversacionId) ||
@@ -286,10 +291,94 @@ process.on('SIGTERM', () => {
 
 global.broadcast = broadcast; // para usarlo desde otras funciones
 
+function entregarEdicionProducto(productoId) {
+    const evento = JSON.stringify({ tipo: 'producto_editado', producto_id: productoId });
+    for (const cliente of wss.clients) {
+        if (cliente.productoSuscrito === productoId &&
+            cliente.readyState === WebSocket.OPEN) {
+            try { cliente.send(evento); } catch (_) {}
+        }
+    }
+}
+
+function publicarEdicionProducto(id) {
+    const productoId = String(id);
+    if (redisDisponible && redisPub) {
+        void redisPub.publish('ws:eventos', JSON.stringify({ producto_id: productoId }))
+            .catch(error => {
+                console.error('Error publicando edición en Redis:', error.message);
+                entregarEdicionProducto(productoId);
+            });
+        return;
+    }
+    entregarEdicionProducto(productoId);
+}
+
+function suscribirDetalleProducto(ws, productoId) {
+    const id = Number(productoId);
+    if (!Number.isSafeInteger(id) || id <= 0 || String(id) !== productoId) {
+        ws.close(1008, 'Producto inválido');
+        return;
+    }
+
+    ws.isAlive = true;
+    ws.on('pong', () => { ws.isAlive = true; });
+    ws.on('error', error => console.error('WebSocket de producto:', error.message));
+
+    const plazo = setTimeout(() => ws.close(1008, 'Autenticación requerida'), 10000);
+    ws.once('close', () => clearTimeout(plazo));
+
+    ws.once('message', async raw => {
+        try {
+            const data = JSON.parse(raw.toString());
+            if (data.tipo !== 'autenticacion' ||
+                typeof data.token !== 'string' || data.token.length > 8192) {
+                ws.close(1008, 'Autenticación requerida');
+                return;
+            }
+
+            const { uid } = await getAuth().verifyIdToken(data.token, true);
+            const producto = await pool.query(
+                `SELECT 1
+                 FROM productos_app p
+                 WHERE p.id = $1
+                   AND p.estado IS DISTINCT FROM 'privado'
+                   AND p.estado_moderacion IS DISTINCT FROM 'eliminado_admin'
+                   AND (p.vendedor_id = $2 OR NOT EXISTS (
+                       SELECT 1 FROM suspensiones_usuarios s
+                       WHERE s.usuario_id = p.vendedor_id AND s.fin > NOW()
+                   ))`,
+                [id, uid]
+            );
+
+            if (ws.readyState !== WebSocket.OPEN) return;
+            if (producto.rowCount === 0) {
+                ws.close(1008, 'Producto no disponible');
+                return;
+            }
+
+            ws.productoSuscrito = productoId;
+            clearTimeout(plazo);
+            ws.send(JSON.stringify({
+                tipo: 'producto_suscrito',
+                producto_id: productoId,
+            }));
+        } catch (_) {
+            if (ws.readyState === WebSocket.OPEN) ws.close(1008, 'Acceso denegado');
+        }
+    });
+}
+
 // 🔐 WEBSOCKET: AUTENTICACIÓN FIREBASE Y AUTORIZACIÓN DE SALA
 wss.on('connection', (ws, req) => {
     try {
         const params = new URLSearchParams(req.url.split('?')[1] || '');
+        const productoId = params.get('producto_id');
+        if (productoId !== null && !params.has('conversacion_id')) {
+            suscribirDetalleProducto(ws, productoId);
+            return;
+        }
+
         const conversacionId = params.get('conversacion_id');
 
         if (!conversacionId || !/^[1-9]\d*$/.test(conversacionId)) {
@@ -13645,7 +13734,9 @@ app.put('/api/productos/:id', verificarTokenFirebase, upload.fields([
         
         const imagenRecibida = req.files && req.files['imagen'] ? req.files['imagen'][0] : null;
         const audioRecibido = req.files && req.files['audio'] ? req.files['audio'][0] : null;
-        let audioParaAnalizar = null;
+        const nuevosArchivos = Object.values(req.files ?? {}).flat();
+        let audioMovido = null;
+        let edicionGuardada = false;
 
         console.log('>>> EDITANDO PRODUCTO ID:', id);
         console.log('>>> NOMBRE:', nombre);
@@ -13867,204 +13958,134 @@ if (!resultadoModeracion.aprobado) {
 
 console.log('>>> ✅ EDICIÓN APROBADA POR LA IA. CONTINUANDO CON EL GUARDADO.');
 
-// 🔥 4. Si hay audio nuevo, moverlo a uploads/audios/ y guardarlo
-if (audioRecibido) {
-            try {
-                const dirAudios = path.join(__dirname, 'uploads/audios');
-                if (!fs.existsSync(dirAudios)) {
-                    fs.mkdirSync(dirAudios, { recursive: true });
-                }
-                const destino = path.join(dirAudios, audioRecibido.filename);
-                fs.renameSync(audioRecibido.path, destino);
-                console.log('>>> 🎤 Audio movido a:', destino);
-            } catch (e) {
-                console.error('>>> ❌ Error moviendo audio:', e.message);
-            }
-            const audio_url = `/uploads/audios/${audioRecibido.filename}`;
-            audioParaAnalizar = path.join(__dirname, 'uploads/audios', audioRecibido.filename);
-            console.log('>>> 🎤 [AUDIO IA] Audio recibido, quedará en cola de análisis:', audioParaAnalizar);
-            query += `audio_url = $${paramIndex}, `;
-            params.push(audio_url);
-            paramIndex++;
-        }
-        
-        // 🔥 MODERACIÓN OBLIGATORIA AL EDITAR PRODUCTO
-// Todo cambio vuelve a revisión de IA.
-query += `estado_moderacion = 'pendiente', `;
-query += `motivo_rechazo = NULL, `;
-
-// Quitar la última coma y espacio
-query = query.slice(0, -2);
-        query += ` WHERE id = $${paramIndex} RETURNING *`;
-        params.push(id);
-        
-        console.log('>>> QUERY:', query);
-        console.log('>>> PARAMS:', params);
-        
-        // 4. EJECUTAR UPDATE
-        const result = await pool.query(query, params);
-        
-        if (result.rows.length === 0) {
-            return res.status(404).json({ error: 'Producto no encontrado' });
-        }
-        
-        console.log('>>> PRODUCTO ACTUALIZADO:', result.rows[0]);
-
-// ============================================================
-// 🔥 MODERACIÓN DEL PRODUCTO EDITADO CON IA
-// ============================================================
-const productoModerado = result.rows[0];
-
-(async () => {
-    try {
-        const imagenModeracion =
-            productoModerado.imagen_url ||
-            productoActual.rows[0].imagen_url;
-
-        console.log('>>> 🔎 MODERANDO PRODUCTO EDITADO:', productoModerado.id);
-
-        const resultadoModeracion = await moderarProductoConGemini(
-            productoModerado.nombre,
-            productoModerado.descripcion,
-            productoModerado.categoria,
-            imagenModeracion,
-            productoModerado.vendedor_id
-        );
-
-        if (resultadoModeracion.aprobado) {
-
-            await pool.query(
-                `UPDATE productos_app
-                 SET estado_moderacion = 'aprobado',
-                     motivo_rechazo = NULL
-                 WHERE id = $1`,
-                [productoModerado.id]
-            );
-
-            console.log('>>> ✅ PRODUCTO EDITADO APROBADO:', productoModerado.id);
-
-            await pool.query(
-                `INSERT INTO alertas
-                 (usuario_id, producto_id, mensaje, tipo, fecha)
-                 VALUES ($1, $2, $3, 'exito', NOW())`,
-                [
-                    productoModerado.vendedor_id,
-                    productoModerado.id,
-                    `✅ Los cambios de tu producto "${productoModerado.nombre}" fueron aprobados.`
-                ]
-            );
-
-        } else {
-
-            await pool.query(
-                `UPDATE productos_app
-                 SET estado_moderacion = 'rechazado',
-                     motivo_rechazo = $1
-                 WHERE id = $2`,
-                [
-                    resultadoModeracion.motivo,
-                    productoModerado.id
-                ]
-            );
-
-            console.log(
-                '>>> ❌ PRODUCTO EDITADO RECHAZADO:',
-                productoModerado.id,
-                resultadoModeracion.motivo
-            );
-
-            await pool.query(
-                `INSERT INTO alertas
-                 (usuario_id, producto_id, mensaje, tipo, fecha)
-                 VALUES ($1, $2, $3, 'error', NOW())`,
-                [
-                    productoModerado.vendedor_id,
-                    productoModerado.id,
-                    `❌ Los cambios de tu producto "${productoModerado.nombre}" fueron rechazados: ${resultadoModeracion.motivo}`
-                ]
-            );
-        }
+        const limpiarArchivosNuevos = async () => {
+            const rutas = new Set(nuevosArchivos.map(archivo => archivo.path).filter(Boolean));
+            if (audioMovido) rutas.add(audioMovido);
+            await Promise.allSettled([...rutas].map(ruta => fs.promises.unlink(ruta)));
+        };
 
         try {
-            const { rows } = await pool.query(
-                'SELECT fcm_token FROM usuarios WHERE uid = $1',
-                [productoModerado.vendedor_id]
-            );
-            const token = rows[0]?.fcm_token;
+            if (audioRecibido) {
+                const revisionAudio = await analizarAudioConQwen(
+                    audioRecibido.path, nombreModeracion, descripcionModeracion,
+                    categoriaModeracion, req.usuarioAutenticado
+                );
 
-            if (token) {
+                if (!revisionAudio.aprobado) {
+                    await limpiarArchivosNuevos();
+                    return res.status(422).json({
+                        aprobado: false,
+                        error: 'La IA rechazó el audio del producto.',
+                        motivo: revisionAudio.motivo,
+                    });
+                }
+
+                const dirAudios = path.join(__dirname, 'uploads/audios');
+                await fs.promises.mkdir(dirAudios, { recursive: true });
+                const destinoAudio = path.join(dirAudios, audioRecibido.filename);
+                await fs.promises.rename(audioRecibido.path, destinoAudio);
+                audioMovido = destinoAudio;
+                query += `audio_url = $${paramIndex++}, `;
+                params.push(`/uploads/audios/${audioRecibido.filename}`);
+            }
+
+            query += `estado_moderacion = 'aprobado', motivo_rechazo = NULL
+                      WHERE id = $${paramIndex} RETURNING *`;
+            params.push(id);
+
+            const cliente = await pool.connect();
+            let productoGuardado;
+            try {
+                await cliente.query('BEGIN');
+
+                const { rows: [vigente] } = await cliente.query(
+                    'SELECT * FROM productos_app WHERE id = $1 AND vendedor_id = $2 FOR UPDATE',
+                    [id, req.usuarioAutenticado]
+                );
+
+                if (!vigente || vigente.estado_moderacion === 'eliminado_admin') {
+                    await cliente.query('ROLLBACK');
+                    await limpiarArchivosNuevos();
+                    return res.status(404).json({ error: 'Producto no encontrado' });
+                }
+
+                const anterior = productoActual.rows[0];
+                const campos = [
+                    'nombre', 'descripcion', 'precio', 'categoria', 'subcategoria',
+                    'direccion', 'imagen_url', 'imagenes_reales', 'imagen_miniatura',
+                    'audio_url', 'estado', 'vendido', 'estado_moderacion',
+                ];
+
+                if (campos.some(campo =>
+                    JSON.stringify(vigente[campo]) !== JSON.stringify(anterior[campo]))) {
+                    await cliente.query('ROLLBACK');
+                    await limpiarArchivosNuevos();
+                    return res.status(409).json({
+                        codigo: 'PRODUCTO_CAMBIO_DURANTE_EDICION',
+                        error: 'El producto cambió durante la edición. Volvé a abrirlo.',
+                    });
+                }
+
+                const resultado = await cliente.query(query, params);
+                productoGuardado = resultado.rows[0];
+                const mensaje = String(vigente.precio) !== String(productoGuardado.precio)
+                    ? `El precio de «${productoGuardado.nombre}» cambió de ₡${vigente.precio} a ₡${productoGuardado.precio}.`
+                    : `El vendedor actualizó «${productoGuardado.nombre}».`;
+
+                await cliente.query(
+                    `INSERT INTO alertas
+                         (usuario_id, producto_id, mensaje, tipo, fecha)
+                     SELECT DISTINCT participantes.uid, $2, $3, 'info', NOW()
+                     FROM conversaciones_app c
+                     CROSS JOIN LATERAL
+                         (VALUES (c.usuario1_id), (c.usuario2_id)) AS participantes(uid)
+                     WHERE c.producto_id = $1 AND participantes.uid <> $4`,
+                    [id, id, mensaje, req.usuarioAutenticado]
+                );
+
+                await cliente.query(
+                    `INSERT INTO alertas (usuario_id, producto_id, mensaje, tipo, fecha)
+                     VALUES ($1, $2, $3, 'exito', NOW())`,
+                    [
+                        req.usuarioAutenticado,
+                        id,
+                        `Los cambios de «${productoGuardado.nombre}» fueron aprobados.`,
+                    ]
+                );
+
+                await cliente.query('COMMIT');
+                edicionGuardada = true;
+            } catch (error) {
+                await cliente.query('ROLLBACK');
+                throw error;
+            } finally {
+                cliente.release();
+            }
+
+            publicarEdicionProducto(id);
+            res.json(productoGuardado);
+
+            void (async () => {
+                const { rows: [vendedor] } = await pool.query(
+                    'SELECT fcm_token FROM usuarios WHERE uid = $1',
+                    [req.usuarioAutenticado]
+                );
+                if (!vendedor?.fcm_token) return;
+
                 const { getMessaging } = require('firebase-admin/messaging');
                 await getMessaging().send({
-                    token,
+                    token: vendedor.fcm_token,
                     data: {
                         tipo: 'edicion_producto_procesada',
-                        producto_id: String(productoModerado.id),
-                        usuario_id: String(productoModerado.vendedor_id),
+                        producto_id: String(id),
+                        usuario_id: req.usuarioAutenticado,
                     },
                 });
-            }
-        } catch (errorAviso) {
-            console.warn(
-                '[PRODUCTO EDITADO] Aviso no enviado:',
-                errorAviso.code || errorAviso.message
-            );
+            })().catch(error => console.warn('Aviso de edición al vendedor:', error.message));
+        } catch (error) {
+            if (!edicionGuardada) await limpiarArchivosNuevos();
+            throw error;
         }
-
-    } catch (error) {
-        console.error('>>> ❌ ERROR MODERANDO PRODUCTO EDITADO:', error);
-
-        // No aprobar automáticamente si ocurre un error inesperado
-        await pool.query(
-            `UPDATE productos_app
-             SET estado_moderacion = 'pendiente'
-             WHERE id = $1`,
-            [productoModerado.id]
-        ).catch(e => console.error('Error manteniendo pendiente:', e));
-    }
-})();
-
-// 🔥 ANALIZAR EL AUDIO EN SEGUNDO PLANO
-        if (audioParaAnalizar) {
-            const prod = result.rows[0];
-            const audioUrlGuardado = prod.audio_url;
-            (async () => {
-                try {
-                    const v = await analizarAudioConQwen(
-                        audioParaAnalizar,
-                        prod.nombre,
-                        prod.descripcion,
-                        prod.categoria,
-                        prod.vendedor_id
-                    );
-
-                    if (!v.aprobado) {
-                        console.log('>>> 🎤 [AUDIO IA] Quitando audio rechazado del producto', prod.id);
-                        await pool.query(
-                            'UPDATE productos_app SET audio_url = NULL WHERE id = $1 AND audio_url = $2',
-                            [prod.id, audioUrlGuardado]
-                        );
-                        try { fs.unlinkSync(audioParaAnalizar); } catch (_) {}
-                        await pool.query(
-                            `INSERT INTO alertas (usuario_id, producto_id, mensaje, tipo, fecha)
-                             VALUES ($1, $2, $3, $4, NOW())`,
-                            [
-                                prod.vendedor_id,
-                                prod.id,
-                                `🎤 El audio de tu producto "${prod.nombre}" fue rechazado: ${v.motivo}`,
-                                'error'
-                            ]
-                        );
-                        console.log('>>> 🎤 [AUDIO IA] Alerta de rechazo creada');
-                    } else {
-                        console.log('>>> 🎤 [AUDIO IA] Audio aprobado para producto', prod.id);
-                    }
-                } catch (e) {
-                    console.error('>>> 🎤 [AUDIO IA] ❌ Error en segundo plano:', e.message);
-                }
-            })();
-        }
-        res.json(result.rows[0]);
-        
     } catch (error) {
         console.error('Error al actualizar producto:', error);
         res.status(500).json({ error: error.message });
