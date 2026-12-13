@@ -1427,10 +1427,18 @@ Future<void> _enviarDenuncia(String motivo) async {
                             throw Exception('No se pudo autenticar la cuenta');
                           }
 
+                          void avisarProductoEliminado() {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text('Producto eliminado')),
+                            );
+                          }
+
                           final permiso = await http.get(
                             Uri.parse(
                               'https://mimarketplace-production.up.railway.app/api/chat/permiso',
-                            ),
+                            ).replace(queryParameters: {
+                              'producto_id': _producto.id.toString(),
+                            }),
                             headers: {
                               'Authorization': 'Bearer $tokenPermiso',
                             },
@@ -1440,6 +1448,11 @@ Future<void> _enviarDenuncia(String motivo) async {
 
                           if (permiso.statusCode != 200) {
                             final datos = jsonDecode(permiso.body);
+
+                            if (datos['codigo'] == 'PRODUCTO_ELIMINADO') {
+                              avisarProductoEliminado();
+                              return;
+                            }
 
                             if (datos['codigo'] == 'CUENTA_SUSPENDIDA') {
                               await showDialog<void>(
@@ -1587,6 +1600,13 @@ Future<void> _enviarDenuncia(String motivo) async {
                                 avisarFotoRequerida();
                                 return;
                               }
+                            }
+
+                            if (!mounted) return;
+
+                            if (response.statusCode == 404) {
+                              avisarProductoEliminado();
+                              return;
                             }
 
                             print('>>> 9. ERROR: Status code ${response.statusCode}');

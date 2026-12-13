@@ -5726,9 +5726,37 @@ async function bloquearSiSuspendido(req, res, next) {
 }
 
 // 🔐 Verificar permiso para acceder al chat
-app.get('/api/chat/permiso', verificarTokenFirebase, bloquearSiSuspendido, (req, res) => {
+app.get('/api/chat/permiso', verificarTokenFirebase, bloquearSiSuspendido, async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    return res.json({ permitido: true });
+
+    const productoId = req.query.producto_id;
+    if (productoId === undefined) {
+        return res.json({ permitido: true });
+    }
+
+    try {
+        const producto = await pool.query(
+            `SELECT id
+             FROM productos_app
+             WHERE id = $1
+               AND estado_moderacion IS DISTINCT FROM 'eliminado_admin'`,
+            [productoId]
+        );
+
+        if (producto.rowCount === 0) {
+            return res.status(404).json({
+                codigo: 'PRODUCTO_ELIMINADO',
+                error: 'Producto eliminado',
+            });
+        }
+
+        return res.json({ permitido: true });
+    } catch (error) {
+        console.error('Error al verificar permiso de chat:', error);
+        return res.status(500).json({
+            error: 'No se pudo verificar el acceso al chat.',
+        });
+    }
 });
 
 // 🔥 CRON MENSUAL (día 1, 4:00 AM CR): -2 tardanzas a todos y -1 advertencia cada 3 meses
@@ -10295,34 +10323,51 @@ app.post('/api/conversaciones', verificarTokenFirebase, bloquearSiSuspendido, as
         }
 
         // 🔥 SI NO EXISTE, CREARLA
-        let vendedor_id = null;
-        if (producto_id) {
-            const productResult = await pool.query(
-                'SELECT vendedor_id FROM productos_app WHERE id = $1',
-                [producto_id]
-            );
-            if (productResult.rows.length > 0) {
-                vendedor_id = productResult.rows[0].vendedor_id;
-            }
-        }
+        const productoParaValidar = producto_id || null;
         
         const result = await pool.query(
             `INSERT INTO conversaciones_app (
                 usuario1_id, usuario2_id, fecha_creacion,
                 producto_nombre, producto_id, producto_imagen, vendedor_id
              )
-             SELECT $1, $2, NOW(), $3, $4, $5, $6
-             WHERE EXISTS (
+             SELECT $1, $2, NOW(), $3, $4, $5, producto.vendedor_id
+             FROM (SELECT 1) AS entrada
+             LEFT JOIN LATERAL (
+                 SELECT id, vendedor_id
+                 FROM productos_app
+                 WHERE id = $6
+                   AND estado_moderacion IS DISTINCT FROM 'eliminado_admin'
+                 FOR SHARE
+             ) AS producto ON TRUE
+             WHERE ($6 IS NULL OR producto.id IS NOT NULL)
+               AND EXISTS (
                  SELECT 1
                  FROM usuarios
                  WHERE uid = $7
                    AND NULLIF(BTRIM(foto_perfil), '') IS NOT NULL
              )
              RETURNING *`,
-            [usuario1_id, usuario2_id, producto_nombre || '', producto_id, producto_imagen || '', vendedor_id, usuario1_id]
+            [usuario1_id, usuario2_id, producto_nombre || '', producto_id, producto_imagen || '', productoParaValidar, usuario1_id]
         );
 
         if (result.rows.length === 0) {
+            if (productoParaValidar !== null) {
+                const producto = await pool.query(
+                    `SELECT id
+                     FROM productos_app
+                     WHERE id = $1
+                       AND estado_moderacion IS DISTINCT FROM 'eliminado_admin'`,
+                    [productoParaValidar]
+                );
+
+                if (producto.rowCount === 0) {
+                    return res.status(404).json({
+                        codigo: 'PRODUCTO_ELIMINADO',
+                        error: 'Producto eliminado',
+                    });
+                }
+            }
+
             return res.status(403).json({
                 codigo: 'FOTO_PERFIL_REQUERIDA',
                 error: 'Agregá una foto en tu perfil para iniciar un chat.',
