@@ -9927,11 +9927,8 @@ app.post('/api/mensajes', rateLimitMensajes, verificarTokenFirebase, bloquearSiS
         }
 
         // 1. GUARDAR EL MENSAJE
-        const result = await pool.query(
-            `INSERT INTO mensajes_app (conversacion_id, usuario_id, texto, imagen, fecha) 
-             VALUES ($1, $2, $3, $4, NOW()) RETURNING *`,
-            [conversacion_id, usuario_id, texto, imagen_url]
-        );
+        const result = await guardarMensajeConProductoVigente(req, res, texto, imagen_url);
+        if (!result) return;
 
         // 🔥 EMITIR POR WEBSOCKET A TODOS LOS DE LA SALA
         global.broadcast(conversacion_id, {
@@ -10071,6 +10068,54 @@ app.post('/api/mensajes', rateLimitMensajes, verificarTokenFirebase, bloquearSiS
 });
 
 
+const MENSAJE_PRODUCTO_ELIMINADO = 'El vendedor eliminó esta publicación.';
+
+async function guardarMensajeConProductoVigente(req, res, texto, adjunto) {
+    const { conversacion_id, usuario_id } = req.body;
+
+    const result = await pool.query(
+        `INSERT INTO mensajes_app
+             (conversacion_id, usuario_id, texto, imagen, fecha)
+         SELECT c.id, $2, $3, $4, NOW()
+         FROM conversaciones_app c
+         WHERE c.id = $1
+           AND $5 IN (c.usuario1_id, c.usuario2_id)
+           AND NOT EXISTS (
+               SELECT 1 FROM mensajes_app m
+               WHERE m.conversacion_id = c.id
+                 AND m.usuario_id = 'SYSTEM'
+                 AND m.texto = $6
+           )
+           AND (
+               NULLIF(c.producto_id::text, '0') IS NULL
+               OR EXISTS (
+                   SELECT 1 FROM productos_app p
+                   WHERE p.id = c.producto_id
+                   FOR SHARE
+               )
+           )
+         RETURNING *`,
+        [
+            conversacion_id, usuario_id, texto, adjunto,
+            req.usuarioAutenticado, MENSAJE_PRODUCTO_ELIMINADO,
+        ]
+    );
+
+    if (result.rowCount === 0) {
+        if (req.file?.path) {
+            try { await fs.promises.unlink(req.file.path); } catch (_) {}
+        }
+
+        res.status(409).json({
+            codigo: 'CHAT_NO_ADMITE_MENSAJES',
+            error: 'Esta conversación ya no admite mensajes.',
+        });
+        return null;
+    }
+
+    return result;
+}
+
 // ===== RUTA PARA SUBIR AUDIO EN EL CHAT =====
 app.post('/api/mensajes/audio', verificarTokenFirebase, bloquearSiSuspendido, uploadAudio.single('audio'), validarAudioM4A, moderarAudioChatEscudo, async (req, res) => {
     try {
@@ -10086,11 +10131,10 @@ app.post('/api/mensajes/audio', verificarTokenFirebase, bloquearSiSuspendido, up
             });
         }
 
-        const result = await pool.query(
-            `INSERT INTO mensajes_app (conversacion_id, usuario_id, texto, imagen, fecha) 
-             VALUES ($1, $2, $3, $4, NOW()) RETURNING *`,
-            [conversacion_id, usuario_id, texto || '🎤 Mensaje de voz', audio_url]
+        const result = await guardarMensajeConProductoVigente(
+            req, res, texto || '🎤 Mensaje de voz', audio_url
         );
+        if (!result) return;
 
         // 🔥 EMITIR POR WEBSOCKET
         global.broadcast(conversacion_id, {
@@ -11319,12 +11363,27 @@ app.get('/api/conversaciones/:id/estado-bloqueo', verificarTokenFirebase, async 
         const usuarioId = req.usuarioAutenticado;
 
         const result = await pool.query(
-            `SELECT chat_bloqueado, cerrado_por_escudo,
-                    cerrado_por_no_presentado
-             FROM conversaciones_app
-             WHERE id = $1
-               AND (usuario1_id = $2 OR usuario2_id = $2)`,
-            [id, usuarioId]
+            `SELECT c.chat_bloqueado, c.cerrado_por_escudo,
+                    c.cerrado_por_no_presentado,
+                    (
+                        EXISTS (
+                            SELECT 1 FROM mensajes_app m
+                            WHERE m.conversacion_id = c.id
+                              AND m.usuario_id = 'SYSTEM'
+                              AND m.texto = $3
+                        )
+                        OR (
+                            NULLIF(c.producto_id::text, '0') IS NOT NULL
+                            AND NOT EXISTS (
+                                SELECT 1 FROM productos_app p
+                                WHERE p.id = c.producto_id
+                            )
+                        )
+                    ) AS producto_eliminado
+             FROM conversaciones_app c
+             WHERE c.id = $1
+               AND (c.usuario1_id = $2 OR c.usuario2_id = $2)`,
+            [id, usuarioId, MENSAJE_PRODUCTO_ELIMINADO]
         );
 
         if (result.rows.length === 0) {
@@ -11340,6 +11399,7 @@ app.get('/api/conversaciones/:id/estado-bloqueo', verificarTokenFirebase, async 
             chat_bloqueado: result.rows[0].chat_bloqueado === true,
             cerrado_por_escudo: result.rows[0].cerrado_por_escudo === true,
             no_presentado: result.rows[0].cerrado_por_no_presentado === true,
+            producto_eliminado: result.rows[0].producto_eliminado === true,
         });
     } catch (error) {
         console.error('Error al obtener estado de bloqueo:', error);
@@ -12106,7 +12166,52 @@ app.delete('/api/productos/:id', verificarTokenFirebase, async (req, res) => {
             });
         }
 
-        await pool.query('DELETE FROM productos_app WHERE id = $1', [id]);
+        const cliente = await pool.connect();
+        let avisos;
+        try {
+            await cliente.query('BEGIN');
+
+            const producto = await cliente.query(
+                `SELECT id
+                 FROM productos_app
+                 WHERE id = $1 AND vendedor_id = $2
+                 FOR UPDATE`,
+                [id, vendedor_id]
+            );
+
+            if (producto.rowCount === 0) {
+                await cliente.query('ROLLBACK');
+                return res.status(404).json({ error: 'Producto no encontrado' });
+            }
+
+            avisos = await cliente.query(
+                `INSERT INTO mensajes_app
+                     (conversacion_id, usuario_id, texto, imagen, fecha)
+                 SELECT c.id, 'SYSTEM', $2, '', NOW()
+                 FROM conversaciones_app c
+                 WHERE c.producto_id = $1
+                 RETURNING conversacion_id`,
+                [id, MENSAJE_PRODUCTO_ELIMINADO]
+            );
+
+            await cliente.query(
+                'DELETE FROM productos_app WHERE id = $1',
+                [id]
+            );
+            await cliente.query('COMMIT');
+        } catch (error) {
+            await cliente.query('ROLLBACK');
+            throw error;
+        } finally {
+            cliente.release();
+        }
+
+        for (const aviso of avisos.rows) {
+            global.broadcast(aviso.conversacion_id, {
+                tipo: 'estado_cambio',
+                estado: 'producto_eliminado',
+            });
+        }
 
         res.json({ 
             success: true, 

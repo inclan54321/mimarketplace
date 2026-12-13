@@ -163,6 +163,7 @@ class _ChatScreenState extends State<ChatScreen>
   String? _ultimoMensajeEncuentroId; // 🔥 Último mensaje que ya abrió el formulario
   bool _propuestaEncuentroPendiente = false; // 🔥 NUEVO
   bool _chatBloqueado = false; // 🔥 NUEVO
+  bool _productoEliminado = false;
   bool _chatDesbloqueadoPorVerificacion = false; // 🔥 Si ya pasó la verificación cruzada
   bool _mostrarBotonesConfirmar = false; // 🔥 NUEVO
   bool _esperandoRespuestaOtro = false; // 🔥 NUEVO
@@ -963,6 +964,16 @@ class _ChatScreenState extends State<ChatScreen>
         print('>>> 🔄 WS cambio de estado: ${data['estado']}');
         if (!mounted) return;
 
+        if (data['estado'] == 'producto_eliminado') {
+          setState(() {
+            _productoEliminado = true;
+            _mostrarBotonesCerrarTrato = false;
+            _panelAnalisisAbierto = false;
+          });
+          _cargarMensajes(_conversacionIdActual, forzar: true);
+          return;
+        }
+
         // 🔥 Mostrar inmediatamente el cuadro de cerrar trato.
         if (data['estado'] == 'cerrar_trato' &&
             data['usuario_id'] == widget.otroUsuarioId &&
@@ -1725,6 +1736,13 @@ void dispose() {
     print('>>> ⚡ [CARGA CHAT] Escudo y bloqueo: ${relojCarga.elapsedMilliseconds}ms');
     if (rBloqueo.statusCode == 200) {
       final dataBloqueo = jsonDecode(rBloqueo.body);
+      if (dataBloqueo['producto_eliminado'] == true && !_productoEliminado) {
+        setState(() {
+          _productoEliminado = true;
+          _mostrarBotonesCerrarTrato = false;
+          _panelAnalisisAbierto = false;
+        });
+      }
       final chatBloqueadoBD = dataBloqueo['chat_bloqueado'] == true;
       final cerradoPorEscudoBD = dataBloqueo['cerrado_por_escudo'] == true;
       final noPresentadoBD = dataBloqueo['no_presentado'] == true;
@@ -1826,7 +1844,7 @@ void dispose() {
 
   try {
     final idToken = await FirebaseAuth.instance.currentUser?.getIdToken();
-    final urlMsgs = _chatBloqueado
+    final urlMsgs = (_chatBloqueado || _productoEliminado)
         ? 'https://mimarketplace-production.up.railway.app/api/mensajes/$conversacionId?usuario_id=${user.uid}&ver_historial=1'
         : 'https://mimarketplace-production.up.railway.app/api/mensajes/$conversacionId?usuario_id=${user.uid}';
     final response = await http.get(
@@ -2838,6 +2856,7 @@ Future<void> _obtenerFotoVendedorReal() async {
   }
 
   Widget _envolverEscudo(Widget escudo) {
+    if (_productoEliminado) return const SizedBox.shrink();
     if (!_encuentroNoPresentado) return escudo;
     return Stack(
       children: [
@@ -8656,7 +8675,7 @@ else
                     : const SizedBox.shrink(key: ValueKey('vacio')),
           ),
           // 🔥 BOTONES DE CERRAR TRATO (ARRIBA DEL LISTVIEW)
-          if (_mostrarBotonesCerrarTrato &&
+          if (!_productoEliminado && _mostrarBotonesCerrarTrato &&
               (!_usuarioConfirmoCerrarTrato || _yoAbriCerrarTrato))
             Container(
               margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
@@ -9122,7 +9141,8 @@ else
           Expanded(
             child: _isLoading
                 ? const Center(child: CircularProgressIndicator())
-                : (_chatBloqueado && !_viendoMensajesEnTratoCerrado && !_encuentroNoPresentado)
+                : (!_productoEliminado && _chatBloqueado &&
+                    !_viendoMensajesEnTratoCerrado && !_encuentroNoPresentado)
                     ? _buildPantallaTratoCerrado()
                     : _mensajes.isEmpty
                         ? Center(
@@ -9819,7 +9839,15 @@ if (_esSolicitudCalificacion(mensaje['texto'] ?? '')) {
          // 🔥 BOTÓN DE CALIFICACIÓN ELIMINADO - AHORA SOLO APARECE EN EL LISTVIEW
               // 🔥 BOTÓN DE CALIFICACIÓN ELIMINADO - AHORA SOLO APARECE EN EL LISTVIEW
          // 🔥 Mostrar el recuadro desde caché sin habilitar el input.
-         if (!_chatBloqueado &&
+         if (_productoEliminado)
+           const SafeArea(
+             top: false,
+             child: Padding(
+               padding: EdgeInsets.all(12),
+               child: Text('Publicación eliminada · Chat de solo lectura'),
+             ),
+           )
+         else if (!_chatBloqueado &&
              !_consentimientoGrabacionPendiente &&
              (
                _esperaCerrarTratoCache ||
