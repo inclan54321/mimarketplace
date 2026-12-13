@@ -5814,6 +5814,42 @@ async function bloquearSiSuspendido(req, res, next) {
     next();
 }
 
+app.get('/api/chat/producto-del-aviso', verificarTokenFirebase, async (req, res) => {
+    try {
+        const conversacionId = Number(req.query.conversacion_id);
+        const encuentroId = Number(req.query.encuentro_id);
+        const conversacion = Number.isSafeInteger(conversacionId) && conversacionId > 0
+            ? conversacionId : null;
+        const encuentro = Number.isSafeInteger(encuentroId) && encuentroId > 0
+            ? encuentroId : null;
+
+        if (conversacion === null && encuentro === null) {
+            return res.status(400).json({ error: 'Falta la conversación o el encuentro' });
+        }
+
+        const { rows } = await pool.query(
+            `SELECT COALESCE(NULLIF(BTRIM(p.nombre), ''), c.producto_nombre, '') AS producto_nombre
+             FROM conversaciones_app c
+             LEFT JOIN productos_app p ON p.id = c.producto_id
+             WHERE c.id = COALESCE(
+                 $1::bigint,
+                 (SELECT e.conversacion_id FROM encuentros_agendados e WHERE e.id = $2)
+             )
+             AND $3 IN (c.usuario1_id, c.usuario2_id)`,
+            [conversacion, encuentro, req.usuarioAutenticado]
+        );
+
+        if (rows.length === 0) {
+            return res.status(404).json({ error: 'Aviso no encontrado' });
+        }
+
+        return res.json(rows[0]);
+    } catch (error) {
+        console.error('Error consultando producto del aviso:', error.message);
+        return res.status(500).json({ error: 'No se pudo consultar el producto' });
+    }
+});
+
 // 🔐 Verificar permiso para acceder al chat
 app.get('/api/chat/permiso', verificarTokenFirebase, bloquearSiSuspendido, async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');

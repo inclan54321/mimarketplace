@@ -630,6 +630,45 @@ class _MainScreenState extends State<MainScreen>
     _recuadroAviso = null;
   }
 
+  Future<String> _consultarProductoDelAviso(RemoteMessage aviso) async {
+    final conversacionId = aviso.data['conversacionId']?.toString() ??
+        aviso.data['conversacion_id']?.toString() ??
+        '';
+    final encuentroId = aviso.data['encuentro_id']?.toString() ?? '';
+
+    if (conversacionId.isEmpty && encuentroId.isEmpty) return '';
+
+    try {
+      final cuenta = FirebaseAuth.instance.currentUser;
+      final token = await cuenta?.getIdToken();
+      if (token == null || FirebaseAuth.instance.currentUser?.uid != cuenta?.uid) {
+        return '';
+      }
+
+      final respuesta = await http.get(
+        Uri.https(
+          'mimarketplace-production.up.railway.app',
+          '/api/chat/producto-del-aviso',
+          {
+            if (conversacionId.isNotEmpty) 'conversacion_id': conversacionId,
+            if (encuentroId.isNotEmpty) 'encuentro_id': encuentroId,
+          },
+        ),
+        headers: {'Authorization': 'Bearer $token'},
+      ).timeout(const Duration(seconds: 3));
+
+      if (respuesta.statusCode != 200 ||
+          FirebaseAuth.instance.currentUser?.uid != cuenta?.uid) {
+        return '';
+      }
+
+      final data = jsonDecode(respuesta.body);
+      return data['producto_nombre']?.toString().trim() ?? '';
+    } catch (_) {
+      return '';
+    }
+  }
+
   void _mostrarRecuadroAviso(RemoteMessage aviso) {
     if (!mounted ||
         WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
@@ -719,7 +758,35 @@ class _MainScreenState extends State<MainScreen>
             if (esRecordatorio && lugar.isNotEmpty) lugar,
           ];
 
-    final texto = [textoLocalizado, ...detalles].join('\n').trim();
+    final esAvisoEncuentro = esRecordatorio || const {
+      'confirmacion_asistencia',
+      'propuesta_encuentro',
+      'propuesta_aceptada',
+      'cerrar_trato',
+      'trato_cerrado',
+      'encuentro_cancelado',
+      'encuentro_cancelado_por_grabacion',
+      'no_presentado',
+      'tardanza',
+      'verificar_identidad',
+      'chat_desbloqueado',
+    }.contains(tipo);
+
+    final nombreEnDatos = aviso.data['nombreProducto']?.toString().trim() ?? '';
+    final tituloProducto = esMensaje
+        ? nombreProducto
+        : esAvisoEncuentro
+            ? (producto.isNotEmpty ? producto : nombreEnDatos)
+            : '';
+
+    final futuroTituloProducto = esAvisoEncuentro && tituloProducto.isEmpty
+        ? _consultarProductoDelAviso(aviso)
+        : null;
+
+    final contenido = tipo == 'chat_desbloqueado' && tituloProducto.isNotEmpty
+        ? l10n.alertChatUnlocked
+        : textoLocalizado;
+    final texto = [contenido, ...detalles].join('\n').trim();
     if (texto.isEmpty) return;
 
     final overlay = NotificationService.navigatorKey.currentState?.overlay;
@@ -765,19 +832,30 @@ class _MainScreenState extends State<MainScreen>
                               mainAxisSize: MainAxisSize.min,
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                if (nombreProducto.isNotEmpty) ...[
-                                  Text(
-                                    nombreProducto,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      color: Color(0xFF161B22),
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 3),
-                                ],
+                                FutureBuilder<String>(
+                                  future: futuroTituloProducto,
+                                  initialData: tituloProducto,
+                                  builder: (context, snapshot) {
+                                    final titulo = snapshot.data ?? '';
+                                    if (titulo.isEmpty) {
+                                      return const SizedBox.shrink();
+                                    }
+
+                                    return Padding(
+                                      padding: const EdgeInsets.only(bottom: 3),
+                                      child: Text(
+                                        titulo,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          color: Color(0xFF161B22),
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                ),
                                 Text(
                                   texto,
                                   softWrap: true,
