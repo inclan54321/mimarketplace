@@ -252,6 +252,9 @@ class AppLocalizationsEs extends AppLocalizations {
       'Agregá una foto en tu perfil para iniciar un chat.';
 
   @override
+  String get productoAgregadoRecientemente => 'Agregado recientemente';
+
+  @override
   String get debesIniciarSesion => 'Debes iniciar sesión';
 
   @override

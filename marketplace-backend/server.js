@@ -10151,6 +10151,8 @@ app.get('/api/conversaciones/:usuario_id', verificarTokenFirebase, async (req, r
                  WHERE m.conversacion_id = c.id
                    AND (
                        ocultacion.fecha_ocultado IS NULL
+                       OR (to_jsonb(ocultacion)->>'reabierta_en')::timestamptz
+                           > ocultacion.fecha_ocultado
                        OR m.fecha > ocultacion.fecha_ocultado
                    )
                  ORDER BY m.fecha DESC, m.id DESC
@@ -11016,8 +11018,13 @@ app.get('/api/mensajes/:conversacion_id', verificarTokenFirebase, async (req, re
 
         // 3. OBTENER FECHA DE ÚLTIMO OCULTAMIENTO (si existe)
         const ocultoResult = await pool.query(
-            `SELECT fecha_ocultado FROM conversaciones_ocultas 
-             WHERE conversacion_id = $1 AND usuario_id = $2`,
+            `SELECT fecha_ocultado FROM conversaciones_ocultas
+             WHERE conversacion_id = $1 AND usuario_id = $2
+               AND COALESCE(
+                   (to_jsonb(conversaciones_ocultas)->>'reabierta_en')::timestamptz
+                       <= fecha_ocultado,
+                   TRUE
+               )`,
             [conversacion_id, usuario_id]
         );
         const fechaOcultado = ocultoResult.rows.length > 0 

@@ -20,6 +20,7 @@ class Producto {
   final String? imagenMiniatura; // 🔥 NUEVO
   final String? audioUrl; // 🔥 NUEVO
   final bool vendedorVerificado; // 🔥 NUEVO
+  final DateTime? fechaPublicacion;
 
   Producto({
     required this.id,
@@ -43,6 +44,7 @@ class Producto {
     this.imagenMiniatura, // 🔥 NUEVO
     this.audioUrl, // 🔥 NUEVO
     this.vendedorVerificado = false, // 🔥 NUEVO
+    this.fechaPublicacion,
   });
 
   factory Producto.fromJson(Map<String, dynamic> json) {
@@ -66,6 +68,9 @@ class Producto {
       imagenMiniatura: json['imagen_miniatura'] ?? '', // 🔥 NUEVO
       audioUrl: json['audio_url'] ?? '', // 🔥 NUEVO
       vendedorVerificado: json['vendedor_verificado'] == true, // 🔥 NUEVO
+      fechaPublicacion: DateTime.tryParse(
+        json['fecha_publicacion']?.toString() ?? '',
+      )?.toUtc(),
     );
   }
 
@@ -90,6 +95,7 @@ class Producto {
       'imagen_miniatura': imagenMiniatura, // 🔥 NUEVO
       'audio_url': audioUrl, // 🔥 NUEVO
       'vendedor_verificado': vendedorVerificado, // 🔥 NUEVO
+      'fecha_publicacion': fechaPublicacion?.toIso8601String(),
     };
   }
 }

@@ -1753,9 +1753,14 @@ void dispose() {
             final escudoDemoActivo = _hayEscudoActivoDemo(user.uid);
             escudoVerificado =
                 !escudoDemoActivo && enc != null && enc['escudo_verificado'] == true;
-            // Programar el cierre del encuentro que corresponde al estado actual.
-            if (!escudoDemoActivo && enc != null && enc['fecha_encuentro'] != null) {
-              _programarCierreVentana(enc['fecha_encuentro'].toString());
+            final estadoEncuentro = enc?['estado'];
+            final fechaEncuentro = enc?['fecha_encuentro'];
+            if (!escudoDemoActivo &&
+                (estadoEncuentro == 'agendado' || estadoEncuentro == 'tarde') &&
+                fechaEncuentro != null) {
+              _programarCierreVentana(fechaEncuentro.toString());
+            } else {
+              _timerCierreVentana?.cancel();
             }
           }
         } catch (e) {
@@ -10229,19 +10234,16 @@ if (_esSolicitudCalificacion(mensaje['texto'] ?? '')) {
 
   Future<void> _cerrarVentanaGrabacion() async {
     if (!mounted) return;
+
     await _detenerGrabacionDeChunks();
-    await _cargarEstadoEscudo();
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.remove('escudo_activo_${widget.conversacionId}');
-    } catch (_) {}
-    if (mounted) {
-      setState(() {
-        _iaActiva = false;
-        _grabacionHabilitada = false;
-      });
+    if (!mounted) return;
+
+    if (_grabacionHabilitada) {
+      setState(() => _grabacionHabilitada = false);
     }
-    debugPrint('>>> ⏰ Grabación detenida y escudo reiniciado');
+
+    await _cargarEstadoEscudo();
+    debugPrint('>>> ⏰ Ventana de grabación cerrada');
   }
 
   Future<void> _verificarConsentimientoGrabacion() async {

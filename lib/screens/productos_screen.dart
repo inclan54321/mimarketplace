@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../models/producto.dart';
+import 'etiqueta_producto_reciente.dart';
 import 'detalle_producto_screen.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 
@@ -43,7 +44,9 @@ class ProductosScreen extends StatelessWidget {
             )
           : Padding(
               padding: const EdgeInsets.all(12),
-              child: GridView.builder(
+              child: RelojProductosRecientes(
+                productos: productos,
+                child: GridView.builder(
                 gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                   crossAxisCount: 2,
                   crossAxisSpacing: 12,
@@ -92,7 +95,10 @@ class ProductosScreen extends StatelessWidget {
                                topRight: Radius.circular(12),
                              ),
                            ),
-                           child: producto.imagenUrl != null
+                           child: Stack(
+                             fit: StackFit.expand,
+                             children: [
+                               producto.imagenUrl != null
                                ? CachedNetworkImage(
                                    imageUrl: (() {
                                      final url = producto.imagenMiniatura != null && producto.imagenMiniatura!.isNotEmpty
@@ -115,6 +121,9 @@ class ProductosScreen extends StatelessWidget {
                                    color: Colors.grey.shade200,
                                    child: const Icon(Icons.image, size: 40, color: Colors.grey),
                                  ),
+                               EtiquetaProductoReciente(producto: producto),
+                             ],
+                           ),
                          ),
                           Padding(
                             padding: const EdgeInsets.all(8),
@@ -162,6 +171,7 @@ class ProductosScreen extends StatelessWidget {
                     ),
                   );
                 },
+              ),
               ),
             ),
     );

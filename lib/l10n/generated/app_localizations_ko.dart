@@ -248,6 +248,9 @@ class AppLocalizationsKo extends AppLocalizations {
       'Agregá una foto en tu perfil para iniciar un chat.';
 
   @override
+  String get productoAgregadoRecientemente => 'Agregado recientemente';
+
+  @override
   String get debesIniciarSesion => '로그인해야 합니다';
 
   @override

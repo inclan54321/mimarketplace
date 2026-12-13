@@ -548,6 +548,12 @@ abstract class AppLocalizations {
   /// **'Agregá una foto en tu perfil para iniciar un chat.'**
   String get chatProfilePhotoRequired;
 
+  /// No description provided for @productoAgregadoRecientemente.
+  ///
+  /// In es, this message translates to:
+  /// **'Agregado recientemente'**
+  String get productoAgregadoRecientemente;
+
   /// No description provided for @debesIniciarSesion.
   ///
   /// In es, this message translates to:

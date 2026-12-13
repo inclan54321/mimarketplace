@@ -5,6 +5,7 @@ import '../services/producto_service.dart';
 import '../l10n/generated/app_localizations.dart';
 import 'productos_screen.dart';
 import '../models/producto.dart';
+import 'etiqueta_producto_reciente.dart';
 import 'package:http/http.dart' as http;
 import 'dart:convert';
 import 'detalle_producto_screen.dart';
@@ -1900,7 +1901,9 @@ Future<void> _cargarProductosDestacados() async {
                                     ),
                                   ),
                                 )
-                              : GridView.builder(
+                              : RelojProductosRecientes(
+                                  productos: _productosDestacados,
+                                  child: GridView.builder(
                                   shrinkWrap: true,
                                   physics: const NeverScrollableScrollPhysics(),
                                   gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
@@ -2055,6 +2058,10 @@ memCacheWidth: 768,
                                                                         .grey),
                                                               )),
                                                   ),
+                                                  EtiquetaProductoReciente(
+                                                    producto: producto,
+                                                    margenFinal: 42,
+                                                  ),
                                                   // 🔥 CORAZÓN ARRIBA A LA DERECHA
                                                   Positioned(
                                                     top: 6,
@@ -2136,6 +2143,7 @@ memCacheWidth: 768,
                                     );
                                   },
                                 ),
+                              ),
                         ),
                         const SizedBox(height: 20),
                       ],
