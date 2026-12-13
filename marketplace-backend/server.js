@@ -10291,11 +10291,11 @@ app.post('/api/conversaciones', verificarTokenFirebase, bloquearSiSuspendido, as
              WHERE EXISTS (
                  SELECT 1
                  FROM usuarios
-                 WHERE uid = $1
+                 WHERE uid = $7
                    AND NULLIF(BTRIM(foto_perfil), '') IS NOT NULL
              )
              RETURNING *`,
-            [usuario1_id, usuario2_id, producto_nombre || '', producto_id, producto_imagen || '', vendedor_id]
+            [usuario1_id, usuario2_id, producto_nombre || '', producto_id, producto_imagen || '', vendedor_id, usuario1_id]
         );
 
         if (result.rows.length === 0) {
